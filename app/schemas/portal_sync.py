@@ -140,3 +140,38 @@ class PortalUserPermContextResp(BaseModel):
     has_platform_access: bool = True
     authorized_workspaces: List[AuthorizedWorkspacePermItem] = Field(default_factory=list)
     gateway_headers: Optional[Dict[str, str]] = None
+    perm_token: str = ""
+    perm_token_expires_in: int = 86400
+
+
+class PermTokenVerifyReq(BaseModel):
+    """子平台间互调时核验 perm_token 的请求参数（支持与 Authorization: Bearer 二选一）"""
+    perm_token: Optional[str] = Field(None, description="门户透传给子平台的 perm_token 凭证")
+    token: Optional[str] = Field(None, description="perm_token 兼容别名")
+    workspace_id: Optional[str] = Field(None, description="可选校验目标工作空间ID（默认使用 Token 内绑定的空间）")
+    target_platform: Optional[str] = Field(None, description="调用方子平台编码，如 CAICT_DATA_ENG、MODEL_ENGINE")
+    enforce_access: bool = Field(False, description="为 true 时，若用户无 target_platform 权限直接返回 HTTP 403")
+
+
+class PermTokenVerifyResp(BaseModel):
+    """子平台间互调鉴权校验结果与实时租户/空间权限上下文"""
+    valid: bool = True
+    caller_platform: Optional[str] = None
+    user_id: str
+    portal_user_id: Optional[str] = None
+    username: str
+    master_user_id: str
+    account_type: str
+    tenant_id: str
+    tenant_name: str
+    tenant_type: str
+    cert_level: int
+    active_workspace_id: str
+    active_workspace_name: str
+    k8s_namespace: str = ""
+    role_code: str
+    roles: List[str]
+    allowed_modules: List[str]
+    has_platform_access: bool = True
+    authorized_workspaces: List[AuthorizedWorkspacePermItem] = Field(default_factory=list)
+    gateway_headers: Optional[Dict[str, str]] = None

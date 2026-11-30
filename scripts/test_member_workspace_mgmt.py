@@ -8,6 +8,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from app.core.config import settings
 from app.core.database import Base, get_db
 from app.core.casdoor_client import casdoor_client
 import app.api.v1.sub_account as sub_mod
@@ -60,6 +61,8 @@ mock_redis = MockRedis()
 sub_mod.get_redis_client = lambda: mock_redis
 ws_mod.get_redis_client = lambda: mock_redis
 casdoor_client.create_user = lambda **kwargs: {"status": "ok", "msg": "created"}
+settings.PORTAL_SSO_BASE_URL = ""
+settings.PORTAL_USERINFO_URL = ""
 
 app.dependency_overrides[get_db] = override_get_db
 client = TestClient(app)

@@ -980,6 +980,7 @@ def _build_portal_perm_context(
     target_uid: str,
     workspace_id: Optional[str],
     target_platform: Optional[str],
+    include_perm_token: bool = True,
 ) -> PortalUserPermContextResp:
     """聚合查询用户租户、主子溯源、空间权限与网关签名头（供门户核销 Ticket 时调用）。"""
     if not target_portal_uid and not target_uid:
@@ -1111,6 +1112,21 @@ def _build_portal_perm_context(
         shadow_account="",
     )
 
+    perm_token = ""
+    perm_expires = 86400
+    if include_perm_token:
+        perm_token = create_internal_jwt(
+            {
+                "token_type": "perm_context",
+                "user_id": profile.user_id,
+                "portal_user_id": profile.portal_user_id,
+                "tenant_id": profile.tenant_id,
+                "workspace_id": active_ws_id,
+                "role_code": primary_role,
+            },
+            expires_in=perm_expires,
+        )
+
     return PortalUserPermContextResp(
         user_id=profile.user_id,
         portal_user_id=profile.portal_user_id,
@@ -1130,6 +1146,8 @@ def _build_portal_perm_context(
         has_platform_access=has_access,
         authorized_workspaces=authorized_list,
         gateway_headers=gw_headers,
+        perm_token=perm_token,
+        perm_token_expires_in=perm_expires,
     )
 
 

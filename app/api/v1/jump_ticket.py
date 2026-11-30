@@ -2,8 +2,8 @@ import time
 import json
 import uuid
 import logging
-from typing import Dict, Any, List
-from fastapi import APIRouter, Depends, HTTPException, status
+from typing import Dict, Any, List, Optional
+from fastapi import APIRouter, Body, Depends, Header, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
@@ -12,8 +12,10 @@ from app.core.security import (
     encrypt_ticket_payload,
     decrypt_ticket_payload,
     generate_gateway_headers,
+    verify_internal_jwt,
 )
 from app.api.deps import AuthContext, get_current_context
+from app.api.v1.portal_sync import _build_portal_perm_context
 from app.models.tenant import UcTenant
 from app.models.user_profile import UcUserProfile
 from app.models.workspace import PermTenantWorkspace
@@ -25,6 +27,7 @@ from app.schemas.jump_ticket import (
     JumpTicketVerifyReq,
     JumpTicketContextResp,
 )
+from app.schemas.portal_sync import PermTokenVerifyReq, PermTokenVerifyResp
 
 logger = logging.getLogger("iam-service.jump_ticket")
 
@@ -293,4 +296,84 @@ def verify_jump_ticket(
             k8s_namespace=k8s_ns,
             gateway_headers=gw_headers,
         )
+    )
+
+
+@router.post(
+    "/verify-token",
+    response_model=ResponseModel[PermTokenVerifyResp],
+    summary="子平台间互调核验 perm_token 并实时返回权限上下文",
+)
+def verify_perm_token(
+    req: Optional[PermTokenVerifyReq] = Body(default=None),
+    target_platform: Optional[str] = Query(None, description="调用方子平台编码（可选，兼容Query传参）"),
+    workspace_id: Optional[str] = Query(None, description="工作空间ID（可选，覆盖Token内置空间）"),
+    enforce_access: Optional[bool] = Query(None, description="为true时无平台权限返回403"),
+    authorization: Optional[str] = Header(None, description="Authorization: Bearer <perm_token>"),
+    db: Session = Depends(get_db),
+):
+    """
+    供被调用子平台（如数据平台在收到模型平台查询请求时）向用户中心实时核验 perm_token：
+    1. 支持从 Header (Authorization: Bearer ...) 或 JSON Body (perm_token/token) 读取凭证；
+    2. 验签有效期并实时回查用户状态、最新租户、工作空间授权与模块白名单；
+    3. 返回实时权限上下文供下游做多租户/工作空间数据隔离。
+    """
+    raw_token = ""
+    if req:
+        raw_token = (req.perm_token or req.token or "").strip()
+    if not raw_token and authorization and authorization.lower().startswith("bearer "):
+        raw_token = authorization.split(" ", 1)[1].strip()
+
+    if not raw_token:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="缺少鉴权凭据 (perm_token 或 Authorization Bearer)",
+        )
+
+    claims = verify_internal_jwt(raw_token)
+    if not claims or not claims.get("user_id"):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="perm_token 无效或已过期，请从门户重新获取会话",
+        )
+
+    user_id = str(claims["user_id"])
+    profile = db.query(UcUserProfile).filter_by(user_id=user_id, is_deleted=0).first()
+    if not profile:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="凭据关联的用户档案不存在或已注销",
+        )
+    if profile.status != 1:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="凭据关联的用户账号已被停用或冻结",
+        )
+
+    eff_platform = (req.target_platform if req and req.target_platform else None) or target_platform
+    eff_ws_id = (req.workspace_id if req and req.workspace_id else None) or workspace_id or (claims.get("workspace_id") or None)
+    eff_enforce = req.enforce_access if (req is not None and enforce_access is None) else bool(enforce_access)
+
+    ctx_data = _build_portal_perm_context(
+        db=db,
+        target_portal_uid="",
+        target_uid=user_id,
+        workspace_id=eff_ws_id,
+        target_platform=eff_platform,
+        include_perm_token=False,
+    )
+
+    if eff_enforce and not ctx_data.has_platform_access:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"用户无权访问目标平台 {eff_platform}",
+        )
+
+    return ResponseModel(
+        data=PermTokenVerifyResp(
+            valid=True,
+            caller_platform=eff_platform,
+            **ctx_data.model_dump(exclude={"perm_token", "perm_token_expires_in"}),
+        ),
+        api_name="verifyPermToken",
     )

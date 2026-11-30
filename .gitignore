@@ -12,3 +12,4 @@ wheels/**/*.whl
 wheels/**/*.tar.gz
 !wheels/.gitkeep
 
+.env

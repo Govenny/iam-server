@@ -159,7 +159,58 @@ def run_tests():
     assert r5.status_code == 403
     print("[PASS] 5. 未授权工作空间正确拦截 (HTTP 403)")
 
-    print("\n>>> [ALL PASS] 门户核销聚合上下文接口全部验证通过！")
+    # 6. perm_token emitted and verifiable via POST /api/v1/auth/verify-token (JSON body + target_platform)
+    perm_token = d1.get("perm_token")
+    assert perm_token and d1.get("perm_token_expires_in") == 86400
+    r6 = client.post(
+        "/api/v1/auth/verify-token",
+        json={"perm_token": perm_token, "target_platform": "MODEL_ENGINE"},
+    )
+    assert r6.status_code == 200, r6.text
+    d6 = r6.json()["data"]
+    assert d6["valid"] is True
+    assert d6["caller_platform"] == "MODEL_ENGINE"
+    assert d6["tenant_id"] == "ten_p_9001"
+    assert d6["active_workspace_id"] == "ws_default_p_9001"
+    assert d6["has_platform_access"] is True
+    assert d6["allowed_modules"] == ["platform:model_engine:module:*"]
+    print("[PASS] 6. user-perm-context 签发 perm_token 且 POST /auth/verify-token 核验通过")
+
+    # 7. Bearer header mode + unauthorized target_platform + enforce_access=True -> 403
+    r7 = client.post(
+        "/api/v1/auth/verify-token?target_platform=CAICT_DATA_ENG",
+        headers={"Authorization": f"Bearer {perm_token}"},
+    )
+    assert r7.status_code == 200, r7.text
+    assert r7.json()["data"]["has_platform_access"] is False
+    r7b = client.post(
+        "/api/v1/auth/verify-token",
+        headers={"Authorization": f"Bearer {perm_token}"},
+        json={"target_platform": "CAICT_DATA_ENG", "enforce_access": True},
+    )
+    assert r7b.status_code == 403
+    print("[PASS] 7. Authorization Bearer 传参及 enforce_access 平台准入拦截 (HTTP 403) 通过")
+
+    # 8. Invalid / missing perm_token -> 401
+    assert client.post("/api/v1/auth/verify-token").status_code == 401
+    assert client.post("/api/v1/auth/verify-token", json={"perm_token": "forged.bad.token"}).status_code == 401
+    print("[PASS] 8. 缺失或伪造 perm_token 正确拦截 (HTTP 401)")
+
+    # 9. Frozen account rejected immediately even with valid perm_token -> 403
+    db = TestingSessionLocal()
+    sub_row = db.query(UcUserProfile).filter_by(user_id="usr_sub_p_sub_01").first()
+    sub_row.status = 2
+    db.commit()
+    db.close()
+
+    r9 = client.post(
+        "/api/v1/auth/verify-token",
+        headers={"Authorization": f"Bearer {perm_token}"},
+    )
+    assert r9.status_code == 403
+    print("[PASS] 9. 账号冻结后旧 perm_token 实时核验拦截 (HTTP 403) 通过")
+
+    print("\n>>> [ALL PASS] 门户核销聚合上下文与跨平台 perm_token 核验全部通过！")
 
 if __name__ == "__main__":
     run_tests()
