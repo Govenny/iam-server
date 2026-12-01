@@ -13,3 +13,4 @@ wheels/**/*.tar.gz
 !wheels/.gitkeep
 
 .env
+app/upload/*

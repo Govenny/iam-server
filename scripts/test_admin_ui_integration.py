@@ -20,17 +20,21 @@ def test_html_ui_admin_elements():
 
     required_admin_ids = [
         'view-switch-box', 'admin-toolbar', 'tenant-toolbar',
-        'tab-admin-dashboard', 'tab-admin-tenants', 'tab-admin-users', 'tab-admin-audit', 'tab-admin-sync',
-        'stat-tenants', 'stat-users', 'stat-workspaces', 'stat-jumps',
-        'bar-model', 'bar-compute', 'bar-agent', 'bar-caict',
+        'tab-admin-dashboard', 'tab-admin-tenants', 'tab-admin-users', 'tab-admin-sync', 'tab-admin-platforms',
+        'stat-tenants', 'stat-users', 'stat-reg-7d', 'stat-workspaces',
+        'reg-trend-chart', 'user-ratio-pie', 'cert-status-bars', 'platform-coverage-bars',
+        'role-dist-bars', 'top-enterprises-list',
         'health-db', 'health-redis', 'health-casdoor', 'health-gw',
         'admin-tenant-kw', 'admin-tenant-tbody', 'modal-admin-tenant',
         'admin-user-kw', 'admin-user-tbody', 'modal-admin-user',
-        'admin-audit-tbody', 'sync-info-file', 'sync-attr-file'
+        'sync-info-file', 'sync-attr-file', 'admin-platform-tbody'
     ]
 
     for elem_id in required_admin_ids:
         assert f'id="{elem_id}"' in html, f"Missing element id: {elem_id}"
+
+    for removed_id in ['tab-admin-audit', 'stat-jumps', 'admin-audit-tbody']:
+        assert f'id="{removed_id}"' not in html, f"Removed element still present: {removed_id}"
 
     # Verify color codes present in CSS
     assert '#1A4498' in html or '#1a4498' in html  # Primary

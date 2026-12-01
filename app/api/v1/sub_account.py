@@ -1,12 +1,13 @@
 import uuid
 import logging
-from typing import List
+from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.casdoor_client import casdoor_client
 from app.core.redis_client import get_redis_client
+from app.core.platform_catalog import invalidate_user_perm_cache
 from app.api.deps import AuthContext, get_current_context
 from app.models.tenant import UcTenant
 from app.models.user_profile import UcUserProfile
@@ -31,7 +32,6 @@ VALID_SUB_ROLES = {
     "TENANT_FINANCE",
     "TENANT_VIEWER",
 }
-KNOWN_PLATFORMS = ("MODEL_ENGINE", "COMPUTE", "AGENT", "CAICT_DATA_ENG")
 
 
 def _is_tenant_manager(ctx: AuthContext) -> bool:
@@ -41,18 +41,13 @@ def _is_tenant_manager(ctx: AuthContext) -> bool:
     )
 
 
-def _invalidate_user_perm_cache(tenant_id: str, user_id: str, workspace_ids: List[str]) -> None:
-    try:
-        r = get_redis_client()
-        keys = [
-            f"perm:user:{tenant_id}:{user_id}:{ws_id}:{plat}"
-            for ws_id in set(workspace_ids)
-            for plat in KNOWN_PLATFORMS
-        ]
-        if keys and hasattr(r, "delete"):
-            r.delete(*keys)
-    except Exception as e:
-        logger.warning(f"Failed to invalidate permission cache for user {user_id}: {e}")
+def _invalidate_user_perm_cache(
+    tenant_id: str,
+    user_id: str,
+    workspace_ids: List[str],
+    db: Optional[Session] = None,
+) -> None:
+    invalidate_user_perm_cache(get_redis_client(), tenant_id, user_id, workspace_ids, db=db)
 
 
 @router.post(
@@ -391,7 +386,7 @@ def update_sub_account_permissions(
         )
 
     db.commit()
-    _invalidate_user_perm_cache(target_tenant_id, user_id, affected_ws_ids)
+    _invalidate_user_perm_cache(target_tenant_id, user_id, affected_ws_ids, db=db)
     logger.info(
         f"Updated sub-account permissions: user_id={user_id}, workspaces={target_ws_ids}, tenant={target_tenant_id}"
     )

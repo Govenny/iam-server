@@ -1,7 +1,3 @@
-"""
-Verification test for Portal 2-step SSO (/api/sso/login -> /api/sso/validateTicket)
-and Portal Directory Sync (/api/company/listAuthCompanyList, /api/user/listUserInfoList).
-"""
 import hashlib
 import os
 import sys

@@ -1,5 +1,6 @@
 import json
 import logging
+from datetime import datetime, timedelta
 from typing import List, Optional, Dict, Any
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import func
@@ -8,19 +9,35 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.redis_client import get_redis_client, check_redis_health
 from app.core.casdoor_client import casdoor_client
+from app.core.platform_catalog import (
+    derive_default_scope,
+    derive_module_prefix,
+    invalidate_all_perm_caches,
+    list_platforms,
+    normalize_platform_code,
+)
 from app.api.deps import AuthContext, get_current_context
 from app.models.tenant import UcTenant
 from app.models.user_profile import UcUserProfile
 from app.models.workspace import PermTenantWorkspace
 from app.models.role_binding import PermUserRoleWorkspace
+from app.models.sub_platform import PermSubPlatform
 from app.schemas.common import ResponseModel
 from app.schemas.admin_ops import (
     DashboardStatsResp,
+    RegistrationTrendPoint,
+    TopEnterpriseItem,
+    PlatformAuthCoverageItem,
     AdminTenantItemResp,
     AdminTenantUpdateReq,
     AdminUserItemResp,
     AdminUserUpdateReq,
     JumpTicketAuditItem,
+)
+from app.schemas.workspace_perm import (
+    SubPlatformCreateReq,
+    SubPlatformItemResp,
+    SubPlatformUpdateReq,
 )
 from app.api.v1.jump_ticket import AUDIT_LOG_KEY
 
@@ -49,63 +66,153 @@ def get_dashboard_stats(
 ):
     require_platform_staff(ctx)
 
-    # 1. 租户统计
-    total_tenants = db.query(func.count(UcTenant.id)).filter(UcTenant.is_deleted == 0).scalar() or 0
-    enterprise_tenants = (
-        db.query(func.count(UcTenant.id))
-        .filter(UcTenant.tenant_type == "ENTERPRISE", UcTenant.is_deleted == 0)
-        .scalar()
-        or 0
-    )
-    pending_cert_tenants = (
-        db.query(func.count(UcTenant.id))
-        .filter(UcTenant.cert_status == 1, UcTenant.is_deleted == 0)
-        .scalar()
-        or 0
+    # 1. 租户与严格入驻企业统计（只筛选企业认证已通过且存在有效主账号的企业数量）
+    all_tenants = db.query(UcTenant).filter(UcTenant.is_deleted == 0).all()
+    total_tenants = len(all_tenants)
+    pending_cert_tenants = sum(1 for t in all_tenants if t.cert_status == 1)
+
+    certified_ent_tenant_ids = {
+        t.tenant_id
+        for t in all_tenants
+        if t.tenant_type == "ENTERPRISE" and t.cert_status == 2
+    }
+
+    all_users = db.query(UcUserProfile).filter(UcUserProfile.is_deleted == 0).all()
+    total_users = len(all_users)
+    master_users = sum(1 for u in all_users if u.account_type == "MASTER")
+    sub_users = sum(1 for u in all_users if u.account_type == "SUB")
+
+    enterprise_tenants = len(
+        {
+            u.user_id
+            for u in all_users
+            if u.account_type == "MASTER"
+            and u.status == 1
+            and u.tenant_id in certified_ent_tenant_ids
+        }
     )
 
-    # 2. 用户统计
-    total_users = db.query(func.count(UcUserProfile.id)).filter(UcUserProfile.is_deleted == 0).scalar() or 0
-    master_users = (
-        db.query(func.count(UcUserProfile.id))
-        .filter(UcUserProfile.account_type == "MASTER", UcUserProfile.is_deleted == 0)
-        .scalar()
-        or 0
-    )
-    sub_users = (
-        db.query(func.count(UcUserProfile.id))
-        .filter(UcUserProfile.account_type == "SUB", UcUserProfile.is_deleted == 0)
-        .scalar()
-        or 0
-    )
+    # 2. 企业用户数与个人用户数（按所属租户是否为已认证企业划分）
+    enterprise_users = sum(1 for u in all_users if u.tenant_id in certified_ent_tenant_ids)
+    personal_users = max(0, total_users - enterprise_users)
 
-    # 3. 空间统计
-    total_workspaces = (
-        db.query(func.count(PermTenantWorkspace.id))
-        .filter(PermTenantWorkspace.status == 1)
-        .scalar()
-        or 0
+    # 3. 注册时间趋势统计（近14天按日聚合）
+    now_dt = datetime.utcnow()
+    today_date = now_dt.date()
+    day_list = [today_date - timedelta(days=offset) for offset in range(13, -1, -1)]
+    trend_map: Dict[str, Dict[str, int]] = {
+        d.strftime("%Y-%m-%d"): {"total": 0, "master": 0, "sub": 0}
+        for d in day_list
+    }
+    today_str = today_date.strftime("%Y-%m-%d")
+    cutoff_7d = today_date - timedelta(days=6)
+    cutoff_14d = today_date - timedelta(days=13)
+    today_registered = 0
+    last_7d_registered = 0
+    last_14d_registered = 0
+
+    for u in all_users:
+        if not u.created_at:
+            continue
+        ud = u.created_at.date()
+        d_str = ud.strftime("%Y-%m-%d")
+        if d_str == today_str:
+            today_registered += 1
+        if ud >= cutoff_7d:
+            last_7d_registered += 1
+        if ud >= cutoff_14d:
+            last_14d_registered += 1
+        if d_str in trend_map:
+            trend_map[d_str]["total"] += 1
+            if u.account_type == "MASTER":
+                trend_map[d_str]["master"] += 1
+            else:
+                trend_map[d_str]["sub"] += 1
+
+    registration_trend = [
+        RegistrationTrendPoint(
+            date=d.strftime("%Y-%m-%d"),
+            label=d.strftime("%m-%d"),
+            total=trend_map[d.strftime("%Y-%m-%d")]["total"],
+            master=trend_map[d.strftime("%Y-%m-%d")]["master"],
+            sub=trend_map[d.strftime("%Y-%m-%d")]["sub"],
+        )
+        for d in day_list
+    ]
+
+    # 4. 租户实名认证状态分布
+    cert_status_breakdown = {
+        "certified": sum(1 for t in all_tenants if t.cert_status == 2),
+        "pending": pending_cert_tenants,
+        "uncertified": sum(1 for t in all_tenants if t.cert_status == 0),
+        "rejected": sum(1 for t in all_tenants if t.cert_status not in (0, 1, 2)),
+    }
+
+    # 5. 角色分布与子平台授权覆盖分析
+    all_bindings = db.query(PermUserRoleWorkspace).all()
+    user_roles_map: Dict[str, List[str]] = {}
+    user_mods_map: Dict[str, set] = {}
+    for b in all_bindings:
+        user_roles_map.setdefault(b.user_id, []).append(b.role_code)
+        mods_set = user_mods_map.setdefault(b.user_id, set())
+        for m in (b.allowed_modules or []):
+            mods_set.add(m)
+
+    role_breakdown: Dict[str, int] = {}
+    active_user_ids = {u.user_id for u in all_users}
+    for u in all_users:
+        r_list = user_roles_map.get(u.user_id, [])
+        primary_role = r_list[0] if r_list else ("TENANT_ADMIN" if u.account_type == "MASTER" else "TENANT_VIEWER")
+        role_breakdown[primary_role] = role_breakdown.get(primary_role, 0) + 1
+
+    enabled_platforms = list_platforms(db, enabled_only=True)
+    platform_auth_coverage: List[PlatformAuthCoverageItem] = []
+    for p in enabled_platforms:
+        cnt = 0
+        for uid in active_user_ids:
+            umods = user_mods_map.get(uid, set())
+            if "*" in umods or "all" in umods or any(str(m).startswith(p.module_prefix) for m in umods):
+                cnt += 1
+        platform_auth_coverage.append(
+            PlatformAuthCoverageItem(
+                platform_code=p.platform_code,
+                platform_name=p.platform_name,
+                authorized_users=cnt,
+            )
+        )
+
+    # 6. 空间统计 & 已认证企业规模 Top5
+    active_workspaces = db.query(PermTenantWorkspace).filter(PermTenantWorkspace.status == 1).all()
+    total_workspaces = len(active_workspaces)
+
+    ent_user_counts: Dict[str, int] = {}
+    for u in all_users:
+        if u.tenant_id in certified_ent_tenant_ids:
+            ent_user_counts[u.tenant_id] = ent_user_counts.get(u.tenant_id, 0) + 1
+    ent_ws_counts: Dict[str, int] = {}
+    for w in active_workspaces:
+        if w.tenant_id in certified_ent_tenant_ids:
+            ent_ws_counts[w.tenant_id] = ent_ws_counts.get(w.tenant_id, 0) + 1
+
+    certified_tenants_objs = [t for t in all_tenants if t.tenant_id in certified_ent_tenant_ids and ent_user_counts.get(t.tenant_id, 0) > 0]
+    certified_tenants_objs.sort(
+        key=lambda t: (ent_user_counts.get(t.tenant_id, 0), ent_ws_counts.get(t.tenant_id, 0)),
+        reverse=True,
     )
+    top_enterprises = [
+        TopEnterpriseItem(
+            tenant_id=t.tenant_id,
+            tenant_name=t.tenant_name,
+            user_count=ent_user_counts.get(t.tenant_id, 0),
+            workspace_count=ent_ws_counts.get(t.tenant_id, 0),
+        )
+        for t in certified_tenants_objs[:5]
+    ]
 
-    # 4. Redis 审计与流量统计
-    breakdown = {"MODEL_ENGINE": 0, "COMPUTE": 0, "AGENT": 0, "CAICT_DATA_ENG": 0}
-    total_jumps = 0
-    try:
-        r = get_redis_client()
-        raw_logs = r.lrange(AUDIT_LOG_KEY, 0, 199) if hasattr(r, "lrange") else []
-        for raw in raw_logs:
-            try:
-                item = json.loads(raw)
-                plat = item.get("target_platform", "")
-                if plat in breakdown:
-                    breakdown[plat] += 1
-                total_jumps += 1
-            except Exception:
-                pass
-    except Exception as e:
-        logger.warning(f"Failed to query audit jump logs: {e}")
+    # 7. 兼容保留平台列表及组件健康检查
+    all_platforms = list_platforms(db, enabled_only=False)
+    breakdown: Dict[str, int] = {p.platform_code: 0 for p in all_platforms}
 
-    # 5. 组件健康检查
     redis_healthy = check_redis_health()
     health = {
         "database": "HEALTHY",
@@ -122,8 +229,18 @@ def get_dashboard_stats(
             total_users=total_users,
             master_users=master_users,
             sub_users=sub_users,
+            enterprise_users=enterprise_users,
+            personal_users=personal_users,
+            today_registered_users=today_registered,
+            last_7d_registered_users=last_7d_registered,
+            last_14d_registered_users=last_14d_registered,
+            registration_trend=registration_trend,
+            cert_status_breakdown=cert_status_breakdown,
+            role_breakdown=role_breakdown,
+            platform_auth_coverage=platform_auth_coverage,
+            top_enterprises=top_enterprises,
             total_workspaces=total_workspaces,
-            today_ticket_jumps=total_jumps,
+            today_ticket_jumps=0,
             platform_jumps_breakdown=breakdown,
             health_status=health,
         )
@@ -537,3 +654,172 @@ def get_middle_platform_sync_status(
             "status": "READY" if (info_exists and attr_exists) else "PENDING",
         }
     )
+
+
+def _to_platform_resp(p: PermSubPlatform) -> SubPlatformItemResp:
+    return SubPlatformItemResp(
+        id=p.id,
+        platform_code=p.platform_code,
+        platform_name=p.platform_name,
+        module_prefix=p.module_prefix,
+        default_scope=p.default_scope,
+        description=p.description or "",
+        sort_order=p.sort_order,
+        status=p.status,
+        created_at=p.created_at.strftime("%Y-%m-%d %H:%M:%S") if p.created_at else "",
+        updated_at=p.updated_at.strftime("%Y-%m-%d %H:%M:%S") if p.updated_at else "",
+    )
+
+
+@router.get(
+    "/platforms",
+    response_model=ResponseModel[List[SubPlatformItemResp]],
+    summary="查询全部接入子平台配置（含已停用，供运营端管理）",
+)
+def admin_list_platforms(
+    db: Session = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+):
+    require_platform_staff(ctx)
+    platforms = list_platforms(db, enabled_only=False)
+    return ResponseModel(data=[_to_platform_resp(p) for p in platforms])
+
+
+@router.post(
+    "/platforms",
+    response_model=ResponseModel[SubPlatformItemResp],
+    summary="新增接入子平台配置",
+)
+def admin_create_platform(
+    req: SubPlatformCreateReq,
+    db: Session = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+):
+    require_platform_staff(ctx)
+    list_platforms(db, enabled_only=False)  # 确保表存在初始基线后再新增
+    code = normalize_platform_code(req.platform_code)
+
+    existing = db.query(PermSubPlatform).filter_by(platform_code=code).first()
+    if existing:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"平台编码 {code} 已存在，请勿重复录入",
+        )
+
+    prefix = derive_module_prefix(code)
+    row = PermSubPlatform(
+        platform_code=code,
+        platform_name=req.platform_name.strip(),
+        module_prefix=prefix,
+        default_scope=derive_default_scope(code),
+        description=(req.description or "").strip(),
+        sort_order=req.sort_order,
+        status=1 if req.status == 1 else 0,
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    invalidate_all_perm_caches(get_redis_client())
+    logger.info(f"Created sub-platform {row.platform_code} ({row.platform_name}) by {ctx.user_id}")
+    return ResponseModel(data=_to_platform_resp(row))
+
+
+@router.put(
+    "/platforms/{platform_id}",
+    response_model=ResponseModel[SubPlatformItemResp],
+    summary="编辑接入子平台（支持修改默认平台编码 platform_code 并自动迁移存量授权）",
+)
+def admin_update_platform(
+    platform_id: int,
+    req: SubPlatformUpdateReq,
+    db: Session = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+):
+    require_platform_staff(ctx)
+    list_platforms(db, enabled_only=False)
+    row = db.query(PermSubPlatform).filter_by(id=platform_id).first()
+    if not row:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"未找到子平台配置 ID={platform_id}",
+        )
+
+    old_code = row.platform_code
+    old_prefix = row.module_prefix
+    old_scope = row.default_scope
+
+    if req.platform_code is not None:
+        new_code = normalize_platform_code(req.platform_code)
+        dup = (
+            db.query(PermSubPlatform)
+            .filter(PermSubPlatform.platform_code == new_code, PermSubPlatform.id != platform_id)
+            .first()
+        )
+        if dup:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"平台编码 {new_code} 已被其他子平台占用",
+            )
+        if new_code != old_code:
+            new_prefix = derive_module_prefix(new_code)
+            new_scope = derive_default_scope(new_code)
+            row.platform_code = new_code
+            row.module_prefix = new_prefix
+            row.default_scope = new_scope
+
+            # 自动迁移已绑定该平台前缀的存量用户白名单，避免改编码后存量授权失效
+            bindings = db.query(PermUserRoleWorkspace).all()
+            for b in bindings:
+                mods = list(b.allowed_modules or [])
+                changed = False
+                migrated: List[str] = []
+                for m in mods:
+                    if m == old_scope or m.startswith(old_prefix):
+                        migrated.append(new_prefix + m[len(old_prefix):] if m.startswith(old_prefix) else new_scope)
+                        changed = True
+                    else:
+                        migrated.append(m)
+                if changed:
+                    b.allowed_modules = migrated
+
+    if req.platform_name is not None:
+        row.platform_name = req.platform_name.strip()
+    if req.description is not None:
+        row.description = req.description.strip()
+    if req.sort_order is not None:
+        row.sort_order = req.sort_order
+    if req.status is not None:
+        row.status = 1 if req.status == 1 else 0
+
+    db.commit()
+    db.refresh(row)
+    invalidate_all_perm_caches(get_redis_client())
+    logger.info(
+        f"Updated sub-platform id={platform_id} code={old_code}->{row.platform_code} by {ctx.user_id}"
+    )
+    return ResponseModel(data=_to_platform_resp(row))
+
+
+@router.delete(
+    "/platforms/{platform_id}",
+    response_model=ResponseModel[Dict[str, Any]],
+    summary="删除接入子平台配置",
+)
+def admin_delete_platform(
+    platform_id: int,
+    db: Session = Depends(get_db),
+    ctx: AuthContext = Depends(get_current_context),
+):
+    require_platform_staff(ctx)
+    row = db.query(PermSubPlatform).filter_by(id=platform_id).first()
+    if not row:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"未找到子平台配置 ID={platform_id}",
+        )
+    deleted_code = row.platform_code
+    db.delete(row)
+    db.commit()
+    invalidate_all_perm_caches(get_redis_client())
+    logger.info(f"Deleted sub-platform id={platform_id} code={deleted_code} by {ctx.user_id}")
+    return ResponseModel(data={"deleted": True, "id": platform_id, "platform_code": deleted_code})

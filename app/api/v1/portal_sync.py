@@ -11,7 +11,11 @@ from app.core.database import get_db
 from app.core.casdoor_client import casdoor_client
 from app.core.portal_client import portal_client
 from app.core.security import create_internal_jwt, generate_gateway_headers
-from app.api.v1.workspace_perm import filter_modules_for_platform
+from app.core.platform_catalog import (
+    evaluate_platform_access,
+    filter_modules_for_platform,
+    list_platforms,
+)
 from app.models.tenant import UcTenant
 from app.models.user_profile import UcUserProfile
 from app.models.workspace import PermTenantWorkspace
@@ -1033,6 +1037,8 @@ def _build_portal_perm_context(
         if b.role_code in ("PLATFORM_ADMIN", "PLATFORM_OPERATOR"):
             is_platform_staff = True
 
+    all_platforms = list_platforms(db, enabled_only=False)
+    raw_mods_map: Dict[str, List[str]] = {}
     authorized_list: List[AuthorizedWorkspacePermItem] = []
     for w in workspaces:
         w_bindings = binding_map.get(w.workspace_id, [])
@@ -1041,11 +1047,13 @@ def _build_portal_perm_context(
         if w_bindings:
             role = w_bindings[0].role_code
             mods_raw = list({m for b in w_bindings for m in (b.allowed_modules or [])})
-            mods = filter_modules_for_platform(mods_raw, target_platform)
+            mods = filter_modules_for_platform(mods_raw, target_platform, db=db)
         else:
             role = "PLATFORM_ADMIN"
+            mods_raw = ["*"]
             mods = ["*"]
 
+        raw_mods_map[w.workspace_id] = mods_raw
         authorized_list.append(
             AuthorizedWorkspacePermItem(
                 workspace_id=w.workspace_id,
@@ -1064,6 +1072,7 @@ def _build_portal_perm_context(
         if not active_item:
             if is_platform_staff and workspace_id in ws_map:
                 w_obj = ws_map[workspace_id]
+                raw_mods_map[w_obj.workspace_id] = ["*"]
                 active_item = AuthorizedWorkspacePermItem(
                     workspace_id=w_obj.workspace_id,
                     workspace_name=w_obj.workspace_name,
@@ -1088,6 +1097,7 @@ def _build_portal_perm_context(
         k8s_ns = active_item.k8s_namespace
         primary_role = active_item.role_code
         active_mods = active_item.allowed_modules
+        raw_active_mods = raw_mods_map.get(active_ws_id, active_mods)
         w_bindings = binding_map.get(active_ws_id, [])
         roles = list(dict.fromkeys(b.role_code for b in w_bindings)) if w_bindings else [primary_role]
     else:
@@ -1098,10 +1108,13 @@ def _build_portal_perm_context(
         primary_role = "PLATFORM_ADMIN" if is_platform_staff else ("TENANT_ADMIN" if profile.account_type == "MASTER" else "TENANT_VIEWER")
         roles = [primary_role]
         active_mods = ["*"] if is_platform_staff or profile.account_type == "MASTER" else []
+        raw_active_mods = active_mods
 
-    has_access = True
-    if target_platform and primary_role == "TENANT_DEVELOPER" and len(active_mods) == 0:
-        has_access = False
+    platform_access_map, has_access = evaluate_platform_access(
+        modules_raw=raw_active_mods,
+        all_platforms=all_platforms,
+        target_platform=target_platform,
+    )
 
     gw_headers = generate_gateway_headers(
         tenant_id=profile.tenant_id,
@@ -1144,6 +1157,7 @@ def _build_portal_perm_context(
         roles=roles,
         allowed_modules=active_mods,
         has_platform_access=has_access,
+        platform_access_map=platform_access_map,
         authorized_workspaces=authorized_list,
         gateway_headers=gw_headers,
         perm_token=perm_token,

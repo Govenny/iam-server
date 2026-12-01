@@ -8,6 +8,11 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.redis_client import get_redis_client
+from app.core.platform_catalog import (
+    filter_modules_for_platform,
+    invalidate_user_perm_cache,
+    list_platforms,
+)
 from app.api.deps import AuthContext, get_current_context
 from app.models.user_profile import UcUserProfile
 from app.models.workspace import PermTenantWorkspace
@@ -19,31 +24,13 @@ from app.schemas.workspace_perm import (
     WorkspaceMemberResp,
     WorkspaceMemberAssignReq,
     ModulesAndRolesResp,
+    SubPlatformItemResp,
 )
 
 logger = logging.getLogger("iam-service.workspace_perm")
 
 router = APIRouter(prefix="/perm", tags=["工作空间与权限"])
 
-PLATFORM_PREFIX_MAP = {
-    "MODEL_ENGINE": "platform:model_engine:",
-    "COMPUTE": "platform:compute:",
-    "AGENT": "platform:agent:",
-    "CAICT_DATA_ENG": "platform:caict_data:",
-}
-
-
-def filter_modules_for_platform(modules_raw: List[str], platform_code: Optional[str] = None) -> List[str]:
-    """根据目标平台编码裁剪模块准入白名单，未传平台编码则返回完整清单。"""
-    raw = modules_raw or []
-    if "*" in raw or "all" in raw:
-        return ["*"]
-    if not platform_code:
-        return list(raw)
-    prefix = PLATFORM_PREFIX_MAP.get(platform_code.upper(), "")
-    if not prefix:
-        return list(raw)
-    return [m for m in raw if m.startswith(prefix) or m.startswith("platform:common:")]
 VALID_WORKSPACE_ROLES = {
     "TENANT_ADMIN",
     "TENANT_DEVELOPER",
@@ -60,17 +47,40 @@ def _is_workspace_manager(ctx: AuthContext) -> bool:
     )
 
 
-def _invalidate_workspace_user_cache(tenant_id: str, user_id: str, workspace_id: str) -> None:
-    try:
-        r = get_redis_client()
-        keys = [
-            f"perm:user:{tenant_id}:{user_id}:{workspace_id}:{plat}"
-            for plat in PLATFORM_PREFIX_MAP.keys()
+def _invalidate_workspace_user_cache(
+    tenant_id: str,
+    user_id: str,
+    workspace_id: str,
+    db: Optional[Session] = None,
+) -> None:
+    invalidate_user_perm_cache(get_redis_client(), tenant_id, user_id, [workspace_id], db=db)
+
+
+@router.get(
+    "/platforms",
+    response_model=ResponseModel[List[SubPlatformItemResp]],
+    summary="查询已启用的接入子平台字典（租户授权与门户对齐共用）",
+)
+def get_enabled_platforms(db: Session = Depends(get_db)):
+    """返回所有状态为启用的子平台编码、名称与权限前缀，供授权弹窗与门户同步清单动态读取。"""
+    platforms = list_platforms(db, enabled_only=True)
+    return ResponseModel(
+        data=[
+            SubPlatformItemResp(
+                id=p.id,
+                platform_code=p.platform_code,
+                platform_name=p.platform_name,
+                module_prefix=p.module_prefix,
+                default_scope=p.default_scope,
+                description=p.description or "",
+                sort_order=p.sort_order,
+                status=p.status,
+                created_at=p.created_at.strftime("%Y-%m-%d %H:%M:%S") if p.created_at else "",
+                updated_at=p.updated_at.strftime("%Y-%m-%d %H:%M:%S") if p.updated_at else "",
+            )
+            for p in platforms
         ]
-        if keys and hasattr(r, "delete"):
-            r.delete(*keys)
-    except Exception as e:
-        logger.warning(f"Failed to invalidate workspace cache for {user_id}@{workspace_id}: {e}")
+    )
 
 
 @router.post(
@@ -347,7 +357,7 @@ def assign_workspace_member(
         )
     )
     db.commit()
-    _invalidate_workspace_user_cache(target_tenant_id, req.user_id, workspace_id)
+    _invalidate_workspace_user_cache(target_tenant_id, req.user_id, workspace_id, db=db)
     logger.info(
         f"Assigned workspace member: ws={workspace_id}, user={req.user_id}, role={req.role_code}"
     )
@@ -428,7 +438,7 @@ def remove_workspace_member(
         .delete(synchronize_session="fetch")
     )
     db.commit()
-    _invalidate_workspace_user_cache(target_tenant_id, user_id, workspace_id)
+    _invalidate_workspace_user_cache(target_tenant_id, user_id, workspace_id, db=db)
     logger.info(f"Removed user {user_id} from workspace {workspace_id} (rows={deleted_count})")
 
     return ResponseModel(
@@ -495,7 +505,7 @@ def get_user_modules_and_roles(
             )
     else:
         role_code = binding.role_code
-        filtered_modules = filter_modules_for_platform(binding.allowed_modules or [], platform_code)
+        filtered_modules = filter_modules_for_platform(binding.allowed_modules or [], platform_code, db=db)
 
         resp_data = ModulesAndRolesResp(
             user_id=ctx.user_id,

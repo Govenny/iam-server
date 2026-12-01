@@ -138,6 +138,7 @@ class PortalUserPermContextResp(BaseModel):
     roles: List[str]
     allowed_modules: List[str]
     has_platform_access: bool = True
+    platform_access_map: Dict[str, bool] = Field(default_factory=dict)
     authorized_workspaces: List[AuthorizedWorkspacePermItem] = Field(default_factory=list)
     gateway_headers: Optional[Dict[str, str]] = None
     perm_token: str = ""
@@ -173,5 +174,6 @@ class PermTokenVerifyResp(BaseModel):
     roles: List[str]
     allowed_modules: List[str]
     has_platform_access: bool = True
+    platform_access_map: Dict[str, bool] = Field(default_factory=dict)
     authorized_workspaces: List[AuthorizedWorkspacePermItem] = Field(default_factory=list)
     gateway_headers: Optional[Dict[str, str]] = None

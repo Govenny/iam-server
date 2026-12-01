@@ -659,12 +659,99 @@
       font-size: 13px;
     }
 
+    .chart-grid-2 {
+      display: grid;
+      grid-template-columns: 1.35fr 1fr;
+      gap: 16px;
+      margin-top: 14px;
+    }
+    .chart-grid-3 {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 16px;
+      margin-top: 14px;
+    }
+    .chart-card-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 12px;
+      flex-wrap: wrap;
+    }
+    .mini-switch {
+      display: inline-flex;
+      background: var(--bg-fill);
+      border-radius: 7px;
+      padding: 2px;
+      gap: 2px;
+    }
+    .mini-switch-btn {
+      border: none;
+      background: transparent;
+      color: var(--ink-secondary);
+      font-size: 11px;
+      font-weight: 500;
+      padding: 3px 9px;
+      border-radius: 5px;
+      cursor: pointer;
+    }
+    .mini-switch-btn.active {
+      background: var(--bg-surface);
+      color: var(--primary);
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+    }
+    .pie-wrap {
+      display: flex;
+      align-items: center;
+      gap: 20px;
+      flex-wrap: wrap;
+      justify-content: center;
+      padding: 6px 0;
+    }
+    .legend-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      min-width: 150px;
+      flex: 1;
+    }
+    .legend-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--ink-primary);
+    }
+    .legend-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      display: inline-block;
+      margin-right: 6px;
+      flex-shrink: 0;
+    }
+    .rank-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 7px 0;
+      border-bottom: 1px solid var(--hairline);
+      font-size: 12px;
+      gap: 8px;
+    }
+    .rank-row:last-child { border-bottom: none; }
+
     /* Embedded iframe anti-nesting mode */
     body.is-embedded .top-bar { display: none; }
     body.is-embedded .app-container { margin: 16px auto 32px; }
     .toolbar-row[data-hidden="1"],
     .seg-btn[data-hidden="1"] { display: none !important; }
 
+    @media (max-width: 920px) {
+      .chart-grid-2, .chart-grid-3 { grid-template-columns: 1fr; }
+    }
     @media (max-width: 720px) {
       .form-row-2, .role-grid, .platform-grid, .check-panel, .ws-add-row { grid-template-columns: 1fr; }
       .top-bar { padding: 12px 16px; }
@@ -718,8 +805,8 @@
         <button class="seg-btn active" data-tab="dashboard" onclick="switchAdminTab('dashboard', this)">数据看板</button>
         <button class="seg-btn" data-tab="tenants" onclick="switchAdminTab('tenants', this)">租户与企业管理</button>
         <button class="seg-btn" data-tab="users" onclick="switchAdminTab('users', this)">全域用户中心</button>
-        <button class="seg-btn" data-tab="audit" onclick="switchAdminTab('audit', this)">底座免密审计</button>
         <button class="seg-btn" data-tab="sync" onclick="switchAdminTab('sync', this)">中台日文件归档</button>
+        <button class="seg-btn" data-tab="platforms" onclick="switchAdminTab('platforms', this)">接入子平台</button>
       </nav>
     </div>
 
@@ -801,11 +888,12 @@
         </div>
       </div>
       <div class="card-body">
+        <!-- Row 1: KPI Cards -->
         <div class="stat-grid">
           <div class="stat-card">
-            <div class="stat-label">入驻企业与组织</div>
+            <div class="stat-label">已认证入驻企业</div>
             <div id="stat-tenants" class="stat-num">-</div>
-            <div class="stat-sub"><span id="stat-ent-tenants">企业: -</span> · <span id="stat-pending-tenants" style="color: var(--accent-warning);">待审核: -</span></div>
+            <div class="stat-sub"><span id="stat-ent-tenants">全部档案: -</span> · <span id="stat-pending-tenants" style="color: var(--accent-warning);">待审核: -</span></div>
           </div>
           <div class="stat-card">
             <div class="stat-label">全域注册用户数</div>
@@ -813,51 +901,94 @@
             <div class="stat-sub"><span id="stat-master-users">主账号: -</span> · <span id="stat-sub-users">子账号: -</span></div>
           </div>
           <div class="stat-card">
-            <div class="stat-label">纳管项目工作空间</div>
-            <div id="stat-workspaces" class="stat-num">-</div>
-            <div class="stat-sub">物理隔离工程与 K8s 算力池</div>
+            <div class="stat-label">近 7 日新增注册</div>
+            <div id="stat-reg-7d" class="stat-num">-</div>
+            <div class="stat-sub"><span id="stat-reg-today">今日: -</span> · <span id="stat-reg-14d">近14日: -</span></div>
           </div>
           <div class="stat-card">
-            <div class="stat-label">今日底座免密跳传人次</div>
-            <div id="stat-jumps" class="stat-num">-</div>
-            <div class="stat-sub">60s 单次原子核销票据流</div>
+            <div class="stat-label">纳管项目工作空间</div>
+            <div id="stat-workspaces" class="stat-num">-</div>
+            <div class="stat-sub">活跃企业与项目权限隔离空间</div>
           </div>
         </div>
 
-        <div style="display: grid; grid-template-columns: 1.2fr 1fr; gap: 16px; margin-top: 14px;">
+        <!-- Row 2: Registration Trend (Bar+Line) & Enterprise/Personal Pie Chart -->
+        <div class="chart-grid-2">
           <div class="stat-card">
-            <div class="stat-label" style="margin-bottom: 14px;">底座平台访问热度分布 (最近 200 次跳传)</div>
-            <div class="bar-row">
-              <span class="bar-label">模型工程平台</span>
-              <div class="bar-track"><div id="bar-model" class="bar-fill" style="width: 0%;"></div></div>
-              <span id="bar-val-model" class="bar-val">0</span>
+            <div class="chart-card-head">
+              <div class="stat-label" style="font-weight: 600; color: var(--ink-primary);">用户注册趋势统计</div>
+              <div class="mini-switch">
+                <button id="trend-btn-7" class="mini-switch-btn active" onclick="setRegTrendDays(7, this)">近 7 天</button>
+                <button id="trend-btn-14" class="mini-switch-btn" onclick="setRegTrendDays(14, this)">近 14 天</button>
+              </div>
             </div>
-            <div class="bar-row">
-              <span class="bar-label">算力调度平台</span>
-              <div class="bar-track"><div id="bar-compute" class="bar-fill" style="width: 0%;"></div></div>
-              <span id="bar-val-compute" class="bar-val">0</span>
-            </div>
-            <div class="bar-row">
-              <span class="bar-label">Agent 工程沙箱</span>
-              <div class="bar-track"><div id="bar-agent" class="bar-fill" style="width: 0%;"></div></div>
-              <span id="bar-val-agent" class="bar-val">0</span>
-            </div>
-            <div class="bar-row">
-              <span class="bar-label">信通院数据工程</span>
-              <div class="bar-track"><div id="bar-caict" class="bar-fill" style="width: 0%;"></div></div>
-              <span id="bar-val-caict" class="bar-val">0</span>
+            <div id="reg-trend-chart" style="width: 100%; overflow: hidden;">
+              <div class="empty-state" style="padding: 36px 0;">加载中...</div>
             </div>
           </div>
 
           <div class="stat-card">
-            <div class="stat-label" style="margin-bottom: 12px;">核心底层服务健康监测雷达</div>
+            <div class="chart-card-head">
+              <div class="stat-label" style="font-weight: 600; color: var(--ink-primary);">企业用户与个人用户比例</div>
+              <span id="ratio-total-badge" class="pill pill-gray">共 - 人</span>
+            </div>
+            <div id="user-ratio-pie" class="pie-wrap">
+              <div class="empty-state" style="padding: 36px 0;">加载中...</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Row 3: Cert Funnel, Sub-Platform Coverage, Role & Top Enterprises + Health -->
+        <div class="chart-grid-3">
+          <div class="stat-card">
+            <div class="chart-card-head">
+              <div class="stat-label" style="font-weight: 600; color: var(--ink-primary);">租户实名认证分布</div>
+            </div>
+            <div id="cert-status-bars">
+              <div class="empty-state" style="padding: 18px 0;">加载中...</div>
+            </div>
+          </div>
+
+          <div class="stat-card">
+            <div class="chart-card-head">
+              <div class="stat-label" style="font-weight: 600; color: var(--ink-primary);">接入子平台授权用户覆盖</div>
+            </div>
+            <div id="platform-coverage-bars">
+              <div class="empty-state" style="padding: 18px 0;">加载中...</div>
+            </div>
+          </div>
+
+          <div class="stat-card">
+            <div class="chart-card-head">
+              <div class="stat-label" style="font-weight: 600; color: var(--ink-primary);">标准角色分布</div>
+            </div>
+            <div id="role-dist-bars">
+              <div class="empty-state" style="padding: 18px 0;">加载中...</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="chart-grid-2" style="grid-template-columns: 1fr 1fr;">
+          <div class="stat-card">
+            <div class="chart-card-head">
+              <div class="stat-label" style="font-weight: 600; color: var(--ink-primary);">已认证企业规模排行 (Top 5)</div>
+            </div>
+            <div id="top-enterprises-list">
+              <div class="empty-state" style="padding: 18px 0;">暂无已认证企业</div>
+            </div>
+          </div>
+
+          <div class="stat-card">
+            <div class="chart-card-head">
+              <div class="stat-label" style="font-weight: 600; color: var(--ink-primary);">核心底层服务健康监测雷达</div>
+            </div>
             <div class="health-grid">
               <div class="health-pill-card">
                 <span class="health-title">MySQL 存储引擎</span>
                 <span id="health-db" class="pill pill-gray">检测中</span>
               </div>
               <div class="health-pill-card">
-                <span class="health-title">Redis 票据原子缓存</span>
+                <span class="health-title">Redis 缓存服务</span>
                 <span id="health-redis" class="pill pill-gray">检测中</span>
               </div>
               <div class="health-pill-card">
@@ -969,39 +1100,6 @@
       </div>
     </section>
 
-    <!-- Admin Tab 4: Jump Ticket & Gateway Audit -->
-    <section id="tab-admin-audit" class="card" style="display: none;">
-      <div class="card-header">
-        <div>
-          <div class="card-title">底座免密跳传与网关验签审计</div>
-          <div class="card-subtitle">监控跨平台单次 Jump Ticket 签发、核销、防重放攻击拦截与网关 HMAC 染色流水</div>
-        </div>
-        <div class="action-bar">
-          <button class="btn btn-secondary" onclick="loadAdminAudit()">刷新流水</button>
-        </div>
-      </div>
-      <div class="card-body">
-        <div class="table-wrap">
-          <table class="ios-table">
-            <thead>
-              <tr>
-                <th>票据流水号 (Ticket ID)</th>
-                <th>申请用户 / 所属租户</th>
-                <th>目标底座平台</th>
-                <th>目标工作空间</th>
-                <th>核销审计状态</th>
-                <th>时间戳</th>
-                <th>审计结果说明</th>
-              </tr>
-            </thead>
-            <tbody id="admin-audit-tbody">
-              <tr><td colspan="7" class="empty-state">加载中...</td></tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-    </section>
-
     <!-- Admin Tab 5: Data Middle Platform File Sync -->
     <section id="tab-admin-sync" class="card" style="display: none;">
       <div class="card-header">
@@ -1039,6 +1137,39 @@
         </div>
         <div style="margin-top: 14px; font-size: 12px; color: var(--ink-tertiary);">
           归档存储根路径：<code id="sync-dir-path" class="mono-code">-</code>
+        </div>
+      </div>
+    </section>
+
+    <!-- Admin Tab 6: Dynamic Sub-Platform Catalog Config -->
+    <section id="tab-admin-platforms" class="card" style="display: none;">
+      <div class="card-header">
+        <div>
+          <div class="card-title">接入子平台配置</div>
+          <div class="card-subtitle">维护与统一门户对齐的子平台编码（platform_code）与名称；支持修改初始平台编码，无需配置子平台跳转地址</div>
+        </div>
+        <div class="action-bar">
+          <button class="btn btn-secondary" onclick="loadAdminPlatforms()">刷新</button>
+          <button class="btn btn-primary" onclick="openAdminPlatformModal()">+ 新增子平台</button>
+        </div>
+      </div>
+      <div class="card-body">
+        <div class="table-wrap">
+          <table class="ios-table">
+            <thead>
+              <tr>
+                <th>排序</th>
+                <th>子平台名称</th>
+                <th>平台编码 (与门户对齐)</th>
+                <th>权限前缀</th>
+                <th>状态</th>
+                <th style="text-align: right;">操作</th>
+              </tr>
+            </thead>
+            <tbody id="admin-platform-tbody">
+              <tr><td colspan="6" class="empty-state">加载中...</td></tr>
+            </tbody>
+          </table>
         </div>
       </div>
     </section>
@@ -1094,13 +1225,8 @@
           </div>
         </div>
         <div id="edit-module-box" class="form-group">
-          <label class="form-label">研发模块准入白名单 (可多选)</label>
-          <div class="check-panel">
-            <label class="check-item"><input type="checkbox" name="edit-module" value="platform:model_engine:module:*"> 模型工程平台</label>
-            <label class="check-item"><input type="checkbox" name="edit-module" value="platform:compute:module:k8s"> 算力调度集群</label>
-            <label class="check-item"><input type="checkbox" name="edit-module" value="platform:agent:module:*"> Agent 工程沙箱</label>
-            <label class="check-item"><input type="checkbox" name="edit-module" value="platform:caict_data:module:*"> 信通院数据工程</label>
-          </div>
+          <label class="form-label">子平台准入白名单 (可多选)</label>
+          <div id="edit-modules-panel" class="check-panel"></div>
         </div>
       </div>
       <div class="modal-footer">
@@ -1157,12 +1283,7 @@
               </select>
               <button class="btn btn-primary" onclick="submitAddWorkspaceMember()">添加成员</button>
             </div>
-            <div id="ws-add-modules-box" class="check-panel" style="margin-top: 10px;">
-              <label class="check-item"><input type="checkbox" name="ws-add-module" value="platform:model_engine:module:*" checked> 模型工程平台</label>
-              <label class="check-item"><input type="checkbox" name="ws-add-module" value="platform:compute:module:k8s" checked> 算力调度集群</label>
-              <label class="check-item"><input type="checkbox" name="ws-add-module" value="platform:agent:module:*"> Agent 工程沙箱</label>
-              <label class="check-item"><input type="checkbox" name="ws-add-module" value="platform:caict_data:module:*"> 信通院数据工程</label>
-            </div>
+            <div id="ws-add-modules-box" class="check-panel" style="margin-top: 10px;"></div>
           </div>
           <div id="ws-add-empty-hint" style="display: none; font-size: 12px; color: var(--ink-tertiary);">
             当前企业下所有成员均已加入此工作空间。
@@ -1191,36 +1312,7 @@
         <button class="modal-close" onclick="closeModal('modal-enter-platform')" aria-label="关闭">&times;</button>
       </div>
       <div class="modal-body">
-        <div id="platform-grid" class="platform-grid">
-          <div class="option-card selected" data-platform="MODEL_ENGINE" onclick="selectTargetPlatform('MODEL_ENGINE', this)">
-            <input type="radio" name="target-platform" value="MODEL_ENGINE" checked>
-            <div>
-              <div class="option-title">模型工程平台</div>
-              <div class="option-desc">模型训练、微调与推理部署</div>
-            </div>
-          </div>
-          <div class="option-card" data-platform="COMPUTE" onclick="selectTargetPlatform('COMPUTE', this)">
-            <input type="radio" name="target-platform" value="COMPUTE">
-            <div>
-              <div class="option-title">算力调度平台</div>
-              <div class="option-desc">K8s 算力资源监控与任务调度</div>
-            </div>
-          </div>
-          <div class="option-card" data-platform="AGENT" onclick="selectTargetPlatform('AGENT', this)">
-            <input type="radio" name="target-platform" value="AGENT">
-            <div>
-              <div class="option-title">Agent 工程沙箱</div>
-              <div class="option-desc">智能体编排、工具链与沙箱测试</div>
-            </div>
-          </div>
-          <div class="option-card" data-platform="CAICT_DATA_ENG" onclick="selectTargetPlatform('CAICT_DATA_ENG', this)">
-            <input type="radio" name="target-platform" value="CAICT_DATA_ENG">
-            <div>
-              <div class="option-title">信通院数据工程</div>
-              <div class="option-desc">工业语料治理与可信数据流通</div>
-            </div>
-          </div>
-        </div>
+        <div id="platform-grid" class="platform-grid"></div>
       </div>
       <div class="modal-footer">
         <button class="btn btn-secondary" onclick="closeModal('modal-enter-platform')">取消</button>
@@ -1301,6 +1393,51 @@
     </div>
   </div>
 
+  <!-- Modal: Admin Sub-Platform Create / Edit -->
+  <div id="modal-admin-platform" class="modal-overlay" onclick="onOverlayClick(event, 'modal-admin-platform')">
+    <div class="modal-box">
+      <div class="modal-header">
+        <div>
+          <div id="admin-plat-modal-title" class="modal-title">新增接入子平台</div>
+          <div class="modal-sub">与门户对齐 platform_code 即可控制准入，支持直接修改初始平台编码</div>
+        </div>
+        <button class="modal-close" onclick="closeModal('modal-admin-platform')" aria-label="关闭">&times;</button>
+      </div>
+      <div class="modal-body">
+        <input type="hidden" id="admin-plat-id">
+        <div class="form-group">
+          <label class="form-label">子平台名称<span class="req">*</span></label>
+          <input id="admin-plat-name" class="form-input" placeholder="如 数据标注平台">
+        </div>
+        <div class="form-group">
+          <label class="form-label">平台编码 (platform_code，与门户对齐)<span class="req">*</span></label>
+          <input id="admin-plat-code" class="form-input" placeholder="如 DATA_LABEL（自动转为大写，仅支持字母/数字/下划线/短横线）">
+        </div>
+        <div class="form-group">
+          <label class="form-label">能力说明（选填）</label>
+          <input id="admin-plat-desc" class="form-input" placeholder="简述平台用途">
+        </div>
+        <div class="form-row-2">
+          <div class="form-group">
+            <label class="form-label">展示排序</label>
+            <input id="admin-plat-sort" class="form-input" type="number" value="100">
+          </div>
+          <div class="form-group">
+            <label class="form-label">启用状态</label>
+            <select id="admin-plat-status" class="form-select">
+              <option value="1">启用 (参与准入控制与授权)</option>
+              <option value="0">停用 (门户校验返回无权限)</option>
+            </select>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" onclick="closeModal('modal-admin-platform')">取消</button>
+        <button class="btn btn-primary" onclick="submitAdminPlatform()">保存配置</button>
+      </div>
+    </div>
+  </div>
+
   <!-- iOS Floating HUD Toast -->
   <div id="toast" class="toast" role="status" aria-live="polite">
     <span id="toast-text">操作成功</span>
@@ -1319,20 +1456,14 @@
       TENANT_VIEWER: '只读访客',
     };
 
-    const MODULE_OPTIONS = [
-      { value: 'platform:model_engine:module:*', label: '模型工程' },
-      { value: 'platform:compute:module:k8s', label: '算力调度' },
-      { value: 'platform:agent:module:*', label: 'Agent 沙箱' },
-      { value: 'platform:caict_data:module:*', label: '数据工程' },
+    let platformList = [
+      { id: 0, platform_code: 'MODEL_ENGINE', platform_name: '模型工程平台', module_prefix: 'platform:model_engine:', default_scope: 'platform:model_engine:module:*', description: '模型训练、微调与推理部署', status: 1 },
+      { id: 0, platform_code: 'COMPUTE', platform_name: '算力调度平台', module_prefix: 'platform:compute:', default_scope: 'platform:compute:module:k8s', description: 'K8s 算力资源监控与任务调度', status: 1 },
+      { id: 0, platform_code: 'AGENT', platform_name: 'Agent 工程沙箱', module_prefix: 'platform:agent:', default_scope: 'platform:agent:module:*', description: '智能体编排、工具链与沙箱测试', status: 1 },
+      { id: 0, platform_code: 'CAICT_DATA_ENG', platform_name: '信通院数据工程', module_prefix: 'platform:caict_data:', default_scope: 'platform:caict_data:module:*', description: '工业语料治理与可信数据流通', status: 1 },
     ];
-
-    const PLATFORM_LABELS = {
-      MODEL_ENGINE: '模型工程平台',
-      COMPUTE: '算力调度平台',
-      AGENT: 'Agent 工程沙箱',
-      CAICT_DATA_ENG: '信通院数据工程',
-    };
-
+    let MODULE_OPTIONS = [];
+    let PLATFORM_LABELS = {};
     let currentAuth = {
       token: '',
       userId: '',
@@ -1344,7 +1475,6 @@
       defaultWorkspaceId: '',
       roleCode: 'TENANT_ADMIN',
     };
-
     let workspaceList = [];
     let memberList = [];
     let editRoleCode = 'TENANT_DEVELOPER';
@@ -1361,6 +1491,74 @@
     let adminTenantsList = [];
     let adminUsersList = [];
 
+    function syncPlatformCatalog(list) {
+      if (Array.isArray(list) && list.length) {
+        platformList = list;
+      }
+      MODULE_OPTIONS = platformList.map(p => ({
+        value: p.default_scope,
+        prefix: p.module_prefix,
+        code: p.platform_code,
+        label: p.platform_name,
+        description: p.description || '',
+      }));
+      PLATFORM_LABELS = {};
+      platformList.forEach(p => { PLATFORM_LABELS[p.platform_code] = p.platform_name; });
+      renderStaticPlatformSlots();
+    }
+
+    function moduleMatchesOption(mod, opt) {
+      if (!mod) return false;
+      if (mod === '*' || mod === 'all') return true;
+      return mod === opt.value || (opt.prefix && mod.startsWith(opt.prefix));
+    }
+
+    function renderStaticPlatformSlots() {
+      const wsAddBox = document.getElementById('ws-add-modules-box');
+      if (wsAddBox) {
+        wsAddBox.innerHTML = MODULE_OPTIONS.map((opt, idx) => `
+          <label class="check-item">
+            <input type="checkbox" name="ws-add-module" value="${esc(opt.value)}" ${idx < 2 ? 'checked' : ''}>
+            ${esc(opt.label)}
+          </label>
+        `).join('');
+      }
+      const grid = document.getElementById('platform-grid');
+      if (grid && platformList.length) {
+        const firstCode = platformList[0].platform_code;
+        if (!platformList.some(p => p.platform_code === selectedPlatform)) {
+          selectedPlatform = firstCode;
+        }
+        grid.innerHTML = platformList.map(p => {
+          const isSel = p.platform_code === selectedPlatform;
+          return `
+            <div class="option-card ${isSel ? 'selected' : ''}" data-platform="${esc(p.platform_code)}" onclick="selectTargetPlatform('${esc(p.platform_code)}', this)">
+              <input type="radio" name="target-platform" value="${esc(p.platform_code)}" ${isSel ? 'checked' : ''}>
+              <div>
+                <div class="option-title">${esc(p.platform_name)}</div>
+                <div class="option-desc">${esc(p.description || p.platform_code)}</div>
+              </div>
+            </div>
+          `;
+        }).join('');
+      }
+    }
+
+    async function loadPublicPlatforms() {
+      try {
+        const resp = await apiFetch('/perm/platforms');
+        if (Array.isArray(resp.data)) {
+          syncPlatformCatalog(resp.data);
+          if (memberList.length) renderMemberTable();
+          if (activeManageWsMembers.length) renderWorkspaceMembersUI();
+        }
+      } catch (e) {
+        console.warn('Load dynamic platforms failed, using fallback catalog:', e);
+      }
+    }
+
+    syncPlatformCatalog(platformList);
+
     function parseRouteIntent() {
       const urlParams = new URLSearchParams(window.location.search);
       const rawPath = (window.location.pathname || '').replace(/\/+$/, '');
@@ -1374,15 +1572,16 @@
         'admin/dashboard': { view: 'admin',  tab: 'dashboard', scope: 'audit_group' },
         'admin/tenants':   { view: 'admin',  tab: 'tenants',   scope: 'users_group' },
         'admin/users':     { view: 'admin',  tab: 'users',     scope: 'users_group' },
-        'admin/audit':     { view: 'admin',  tab: 'audit',     scope: 'audit_group' },
-        'admin/sync':      { view: 'admin',  tab: 'sync',      scope: 'audit_group' }
+        'admin/audit':     { view: 'admin',  tab: 'dashboard', scope: 'audit_group' },
+        'admin/sync':      { view: 'admin',  tab: 'sync',      scope: 'audit_group' },
+        'admin/platforms': { view: 'admin',  tab: 'platforms', scope: 'audit_group' }
       };
 
       const route = pathRouteMap[subpath] || null;
       const requestedView = (urlParams.get('view') || '').toLowerCase();
       const requestedTab = (urlParams.get('tab') || '').toLowerCase();
       const embedParam = (urlParams.get('embed') || '').toLowerCase();
-      const adminTabs = ['dashboard', 'tenants', 'users', 'audit', 'sync'];
+      const adminTabs = ['dashboard', 'tenants', 'users', 'sync', 'platforms'];
       const tenantTabs = ['members', 'workspaces'];
 
       let targetView = route ? route.view : (requestedView === 'admin' || requestedView === 'tenant' ? requestedView : '');
@@ -1430,7 +1629,7 @@
       // Admin scoped menus in embed mode: split cleanly into user governance vs audit/dashboard groups
       const groupTabsMap = {
         users_group: ['tenants', 'users'],
-        audit_group: ['dashboard', 'audit', 'sync']
+        audit_group: ['dashboard', 'sync', 'platforms']
       };
       const visibleTabs = (routeIntent.isEmbedded && groupTabsMap[routeIntent.scope]) || null;
       document.querySelectorAll('#admin-toolbar .seg-btn').forEach(btn => {
@@ -1468,12 +1667,8 @@
 
     function formatModuleLabel(mod) {
       if (!mod || mod === '*' || mod === 'all') return '全平台模块';
-      const found = MODULE_OPTIONS.find(m => m.value === mod);
+      const found = MODULE_OPTIONS.find(m => m.value === mod || (m.prefix && mod.startsWith(m.prefix)));
       if (found) return found.label;
-      if (mod.includes('model_engine')) return '模型工程';
-      if (mod.includes('compute')) return '算力调度';
-      if (mod.includes('agent')) return 'Agent 沙箱';
-      if (mod.includes('caict_data')) return '数据工程';
       return mod.replace(/^platform:/, '');
     }
 
@@ -1544,7 +1739,7 @@
       document.getElementById('tab-workspaces').style.display = 'none';
 
       // Hide all admin tabs
-      ['dashboard', 'tenants', 'users', 'audit', 'sync'].forEach(t => {
+      ['dashboard', 'tenants', 'users', 'sync', 'platforms'].forEach(t => {
         const el = document.getElementById(`tab-admin-${t}`);
         if (el) el.style.display = 'none';
       });
@@ -1559,21 +1754,22 @@
     }
 
     function switchAdminTab(tabName, btnElem) {
-      activeAdminTab = tabName;
-      const targetBtn = btnElem || findTabButton('admin-toolbar', tabName);
+      const normalized = tabName === 'audit' ? 'dashboard' : tabName;
+      activeAdminTab = normalized;
+      const targetBtn = btnElem || findTabButton('admin-toolbar', normalized);
       document.querySelectorAll('#admin-toolbar .seg-btn').forEach(b => b.classList.remove('active'));
       if (targetBtn) targetBtn.classList.add('active');
 
-      ['dashboard', 'tenants', 'users', 'audit', 'sync'].forEach(t => {
+      ['dashboard', 'tenants', 'users', 'sync', 'platforms'].forEach(t => {
         const el = document.getElementById(`tab-admin-${t}`);
-        if (el) el.style.display = t === tabName ? 'block' : 'none';
+        if (el) el.style.display = t === normalized ? 'block' : 'none';
       });
 
-      if (tabName === 'dashboard') loadAdminDashboard();
-      if (tabName === 'tenants') loadAdminTenants();
-      if (tabName === 'users') loadAdminUsers();
-      if (tabName === 'audit') loadAdminAudit();
-      if (tabName === 'sync') loadAdminSync();
+      if (normalized === 'dashboard') loadAdminDashboard();
+      if (normalized === 'tenants') loadAdminTenants();
+      if (normalized === 'users') loadAdminUsers();
+      if (normalized === 'sync') loadAdminSync();
+      if (normalized === 'platforms') loadAdminPlatforms();
     }
 
     async function initSession() {
@@ -1645,7 +1841,7 @@
           if (isStaff) {
             actualView = (preferredView === 'tenant') ? 'tenant' : 'admin';
             if (actualView === 'admin') {
-              initialTab = ['dashboard', 'tenants', 'users', 'audit', 'sync'].includes(routeIntent.targetTab)
+              initialTab = ['dashboard', 'tenants', 'users', 'sync', 'platforms'].includes(routeIntent.targetTab)
                 ? routeIntent.targetTab
                 : 'dashboard';
             } else {
@@ -1661,6 +1857,7 @@
           }
 
           applyEmbedLayout(routeIntent, actualView);
+          await loadPublicPlatforms();
           switchConsoleView(actualView, initialTab);
 
           // Keep workspace dropdown populated when entering on members/admin view
@@ -1845,11 +2042,19 @@
         || document.querySelector('#edit-role-grid .option-card[data-role="TENANT_DEVELOPER"]');
       selectEditRole(roleCard ? roleCard.dataset.role : 'TENANT_DEVELOPER', roleCard);
 
-      const currentMods = new Set(member.allowed_modules || []);
-      const hasWildcard = currentMods.has('*') || currentMods.has('all');
-      document.querySelectorAll('input[name="edit-module"]').forEach(cb => {
-        cb.checked = hasWildcard || currentMods.has(cb.value);
-      });
+      const currentMods = member.allowed_modules || [];
+      const panel = document.getElementById('edit-modules-panel');
+      if (panel) {
+        panel.innerHTML = MODULE_OPTIONS.map(opt => {
+          const checked = currentMods.some(m => moduleMatchesOption(m, opt));
+          return `
+            <label class="check-item">
+              <input type="checkbox" name="edit-module" value="${esc(opt.value)}" ${checked ? 'checked' : ''}>
+              ${esc(opt.label)}
+            </label>
+          `;
+        }).join('');
+      }
 
       openModal('modal-edit-sub');
     }
@@ -1995,11 +2200,10 @@
 
         let editRowHtml = '';
         if (isEditing && !isMaster && canManage) {
-          const modSet = new Set(m.allowed_modules || []);
-          const hasAll = modSet.has('*') || modSet.has('all');
+          const modList = m.allowed_modules || [];
           const modChecks = MODULE_OPTIONS.map(opt => `
             <label class="check-item">
-              <input type="checkbox" name="ws-edit-mod-${esc(m.user_id)}" value="${esc(opt.value)}" ${(hasAll || modSet.has(opt.value)) ? 'checked' : ''}>
+              <input type="checkbox" name="ws-edit-mod-${esc(m.user_id)}" value="${esc(opt.value)}" ${modList.some(val => moduleMatchesOption(val, opt)) ? 'checked' : ''}>
               ${esc(opt.label)}
             </label>
           `).join('');
@@ -2114,8 +2318,9 @@
       document.getElementById('enter-ws-subtitle').innerText = ws
         ? `当前工作空间：${ws.workspace_name} (${ws.workspace_id})`
         : `当前工作空间：${wsId}`;
-      const defaultCard = document.querySelector('#platform-grid .option-card[data-platform="MODEL_ENGINE"]');
-      if (defaultCard) selectTargetPlatform('MODEL_ENGINE', defaultCard);
+      renderStaticPlatformSlots();
+      const firstCard = document.querySelector('#platform-grid .option-card');
+      if (firstCard) selectTargetPlatform(firstCard.dataset.platform, firstCard);
       openModal('modal-enter-platform');
     }
 
@@ -2168,42 +2373,225 @@
       showToast('已切换工作空间：' + getWorkspaceName(wsId));
     }
 
-    /* ---------- Admin Tab 1: Dashboard Logic ---------- */
+    /* ---------- Admin Tab 1: Dashboard Logic & SVG Charts ---------- */
+    let cachedDashboardData = null;
+    let regTrendDays = 7;
+
+    function setRegTrendDays(days, btnElem) {
+      regTrendDays = days;
+      document.querySelectorAll('#tab-admin-dashboard .mini-switch-btn').forEach(b => b.classList.remove('active'));
+      if (btnElem) btnElem.classList.add('active');
+      if (cachedDashboardData) {
+        renderRegTrendChart(cachedDashboardData.registration_trend || [], regTrendDays);
+      }
+    }
+
+    function renderRegTrendChart(trendList, days) {
+      const box = document.getElementById('reg-trend-chart');
+      if (!box) return;
+      const slice = (trendList || []).slice(-days);
+      if (!slice.length) {
+        box.innerHTML = '<div class="empty-state" style="padding: 36px 0;">暂无注册趋势数据</div>';
+        return;
+      }
+
+      const w = 540, h = 190;
+      const padL = 30, padR = 14, padT = 22, padB = 30;
+      const plotW = w - padL - padR;
+      const plotH = h - padT - padB;
+      const maxVal = Math.max(1, ...slice.map(d => d.total || 0));
+      const step = plotW / slice.length;
+      const barW = Math.min(24, Math.max(10, step * 0.45));
+
+      let gridLines = '';
+      for (let i = 0; i <= 3; i++) {
+        const y = padT + (plotH * i) / 3;
+        const tick = Math.round(maxVal * (1 - i / 3));
+        gridLines += `<line x1="${padL}" y1="${y}" x2="${w - padR}" y2="${y}" stroke="#E5E9F2" stroke-dasharray="3,3" stroke-width="1"/>`;
+        gridLines += `<text x="${padL - 6}" y="${y + 4}" text-anchor="end" font-size="10" fill="#8C93A0">${tick}</text>`;
+      }
+
+      const points = [];
+      let bars = '';
+      let labels = '';
+      slice.forEach((pt, idx) => {
+        const cx = padL + step * idx + step / 2;
+        const total = pt.total || 0;
+        const master = pt.master || 0;
+        const sub = pt.sub || 0;
+        const barH = (total / maxVal) * plotH;
+        const masterH = (master / maxVal) * plotH;
+        const subH = Math.max(0, barH - masterH);
+        const yTotal = padT + plotH - barH;
+        const yMaster = padT + plotH - masterH;
+
+        points.push(`${cx.toFixed(1)},${yTotal.toFixed(1)}`);
+
+        bars += `<rect x="${(cx - barW / 2).toFixed(1)}" y="${yMaster.toFixed(1)}" width="${barW.toFixed(1)}" height="${masterH.toFixed(1)}" rx="3" fill="#1A4498" opacity="0.88"><title>${esc(pt.date)} 合计 ${total} 人（主账号 ${master} / 子账号 ${sub}）</title></rect>`;
+        if (subH > 0) {
+          bars += `<rect x="${(cx - barW / 2).toFixed(1)}" y="${yTotal.toFixed(1)}" width="${barW.toFixed(1)}" height="${subH.toFixed(1)}" rx="3" fill="#60A5FA" opacity="0.9"><title>${esc(pt.date)} 子账号 ${sub} 人</title></rect>`;
+        }
+        if (total > 0) {
+          bars += `<text x="${cx.toFixed(1)}" y="${Math.max(12, yTotal - 6).toFixed(1)}" text-anchor="middle" font-size="10" font-weight="600" fill="#1A4498">${total}</text>`;
+        }
+        const showLabel = days <= 7 || idx % 2 === 0 || idx === slice.length - 1;
+        if (showLabel) {
+          labels += `<text x="${cx.toFixed(1)}" y="${h - 8}" text-anchor="middle" font-size="10" fill="#666666">${esc(pt.label)}</text>`;
+        }
+      });
+
+      const lineSvg = points.length > 1
+        ? `<polyline fill="none" stroke="#FBAC45" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" points="${points.join(' ')}"/>`
+        : '';
+      const dotsSvg = points.map((p, idx) => {
+        const [x, y] = p.split(',');
+        return `<circle cx="${x}" cy="${y}" r="3.2" fill="#FFFFFF" stroke="#FBAC45" stroke-width="2"><title>${esc(slice[idx].date)} 新增 ${slice[idx].total || 0} 人</title></circle>`;
+      }).join('');
+
+      box.innerHTML = `
+        <svg viewBox="0 0 ${w} ${h}" style="width: 100%; height: auto; display: block;">
+          ${gridLines}
+          ${bars}
+          ${lineSvg}
+          ${dotsSvg}
+          ${labels}
+        </svg>
+        <div style="display: flex; gap: 16px; justify-content: center; margin-top: 6px; font-size: 11px; color: var(--ink-secondary);">
+          <span><span class="legend-dot" style="background: #1A4498;"></span>主账号</span>
+          <span><span class="legend-dot" style="background: #60A5FA;"></span>子账号</span>
+          <span><span class="legend-dot" style="background: #FBAC45;"></span>日新增总趋势</span>
+        </div>
+      `;
+    }
+
+    function renderUserRatioPie(entUsers, perUsers) {
+      const box = document.getElementById('user-ratio-pie');
+      const badge = document.getElementById('ratio-total-badge');
+      const total = (entUsers || 0) + (perUsers || 0);
+      if (badge) badge.innerText = `共 ${total} 人`;
+      if (!box) return;
+
+      const entPct = total > 0 ? Math.round((entUsers / total) * 1000) / 10 : 0;
+      const perPct = total > 0 ? Math.round((100 - entPct) * 10) / 10 : 0;
+
+      const r = 48;
+      const circ = 2 * Math.PI * r;
+      const entArc = total > 0 ? (entUsers / total) * circ : 0;
+      const perArc = Math.max(0, circ - entArc);
+
+      box.innerHTML = `
+        <svg width="136" height="136" viewBox="0 0 136 136" style="flex-shrink: 0;">
+          <circle cx="68" cy="68" r="${r}" fill="none" stroke="#E6ECF5" stroke-width="20"/>
+          ${total > 0 ? `
+            <circle cx="68" cy="68" r="${r}" fill="none" stroke="#1A4498" stroke-width="20"
+              stroke-dasharray="${entArc.toFixed(2)} ${circ.toFixed(2)}"
+              transform="rotate(-90 68 68)"/>
+            <circle cx="68" cy="68" r="${r}" fill="none" stroke="#38BDF8" stroke-width="20"
+              stroke-dasharray="${perArc.toFixed(2)} ${circ.toFixed(2)}"
+              stroke-dashoffset="${(-entArc).toFixed(2)}"
+              transform="rotate(-90 68 68)"/>
+          ` : ''}
+          <text x="68" y="64" text-anchor="middle" font-size="16" font-weight="700" fill="#1A4498">${entPct}%</text>
+          <text x="68" y="81" text-anchor="middle" font-size="10" fill="#666666">企业用户占比</text>
+        </svg>
+        <div class="legend-list">
+          <div class="legend-item">
+            <span><span class="legend-dot" style="background: #1A4498;"></span>认证企业用户</span>
+            <span><strong>${entUsers}</strong> 人 (${entPct}%)</span>
+          </div>
+          <div class="legend-item">
+            <span><span class="legend-dot" style="background: #38BDF8;"></span>个人/未认证用户</span>
+            <span><strong>${perUsers}</strong> 人 (${perPct}%)</span>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderHorizontalBars(containerId, rows, emptyText) {
+      const box = document.getElementById(containerId);
+      if (!box) return;
+      if (!rows || !rows.length) {
+        box.innerHTML = `<div class="empty-state" style="padding: 18px 0;">${esc(emptyText || '暂无数据')}</div>`;
+        return;
+      }
+      const maxVal = Math.max(1, ...rows.map(r => r.value || 0));
+      box.innerHTML = rows.map(r => {
+        const pct = Math.round(((r.value || 0) / maxVal) * 100);
+        const colorStyle = r.color ? `background: ${r.color};` : '';
+        return `
+          <div class="bar-row">
+            <span class="bar-label" title="${esc(r.title || r.label)}">${esc(r.label)}</span>
+            <div class="bar-track"><div class="bar-fill" style="width: ${pct}%; ${colorStyle}"></div></div>
+            <span class="bar-val">${r.value || 0}</span>
+          </div>
+        `;
+      }).join('');
+    }
+
     async function loadAdminDashboard() {
       try {
         const resp = await apiFetch('/admin/dashboard/stats');
         const d = resp.data || {};
+        cachedDashboardData = d;
 
-        document.getElementById('stat-tenants').innerText = d.total_tenants ?? '-';
-        document.getElementById('stat-ent-tenants').innerText = `企业: ${d.enterprise_tenants ?? '-'}`;
+        // Row 1 KPIs: 入驻企业严格取已通过企业实名认证的主账号数
+        document.getElementById('stat-tenants').innerText = d.enterprise_tenants ?? '-';
+        document.getElementById('stat-ent-tenants').innerText = `全部档案: ${d.total_tenants ?? '-'}`;
         document.getElementById('stat-pending-tenants').innerText = `待审核: ${d.pending_cert_tenants ?? '-'}`;
 
         document.getElementById('stat-users').innerText = d.total_users ?? '-';
         document.getElementById('stat-master-users').innerText = `主账号: ${d.master_users ?? '-'}`;
         document.getElementById('stat-sub-users').innerText = `子账号: ${d.sub_users ?? '-'}`;
 
+        document.getElementById('stat-reg-7d').innerText = d.last_7d_registered_users ?? '-';
+        document.getElementById('stat-reg-today').innerText = `今日: ${d.today_registered_users ?? '-'}`;
+        document.getElementById('stat-reg-14d').innerText = `近14日: ${d.last_14d_registered_users ?? '-'}`;
+
         document.getElementById('stat-workspaces').innerText = d.total_workspaces ?? '-';
-        document.getElementById('stat-jumps').innerText = d.today_ticket_jumps ?? d.today_jump_tickets ?? '-';
 
-        // Platform Jump Heatmap
-        const pj = d.platform_jumps_breakdown || d.platform_jumps || {};
-        const mCount = pj.MODEL_ENGINE || 0;
-        const cCount = pj.COMPUTE || pj.COMPUTE_POWER || 0;
-        const aCount = pj.AGENT || pj.AGENT_SANDBOX || 0;
-        const dCount = pj.CAICT_DATA_ENG || pj.CAICT_DATA || 0;
-        const maxVal = Math.max(1, mCount, cCount, aCount, dCount);
+        // Row 2 Charts
+        renderRegTrendChart(d.registration_trend || [], regTrendDays);
+        renderUserRatioPie(d.enterprise_users || 0, d.personal_users || 0);
 
-        document.getElementById('bar-val-model').innerText = mCount;
-        document.getElementById('bar-model').style.width = `${Math.round((mCount / maxVal) * 100)}%`;
+        // Row 3 Analytics
+        const cs = d.cert_status_breakdown || {};
+        renderHorizontalBars('cert-status-bars', [
+          { label: '已认证企业', value: cs.certified || 0, color: '#2FD29B' },
+          { label: '待审核企业', value: cs.pending || 0, color: '#FBAC45' },
+          { label: '未认证/个人', value: cs.uncertified || 0, color: '#94A3B8' },
+          { label: '已驳回/失效', value: cs.rejected || 0, color: '#FB704B' },
+        ]);
 
-        document.getElementById('bar-val-compute').innerText = cCount;
-        document.getElementById('bar-compute').style.width = `${Math.round((cCount / maxVal) * 100)}%`;
+        const cov = (d.platform_auth_coverage || []).map(item => ({
+          label: item.platform_name || item.platform_code,
+          title: item.platform_code,
+          value: item.authorized_users || 0,
+        }));
+        renderHorizontalBars('platform-coverage-bars', cov, '暂无启用的接入子平台');
 
-        document.getElementById('bar-val-agent').innerText = aCount;
-        document.getElementById('bar-agent').style.width = `${Math.round((aCount / maxVal) * 100)}%`;
+        const rb = d.role_breakdown || {};
+        const roleRows = Object.keys(rb)
+          .map(code => ({ label: formatRole(code), title: code, value: rb[code] || 0 }))
+          .sort((a, b) => b.value - a.value);
+        renderHorizontalBars('role-dist-bars', roleRows, '暂无角色分布数据');
 
-        document.getElementById('bar-val-caict').innerText = dCount;
-        document.getElementById('bar-caict').style.width = `${Math.round((dCount / maxVal) * 100)}%`;
+        // Top 5 Certified Enterprises
+        const topBox = document.getElementById('top-enterprises-list');
+        const topList = d.top_enterprises || [];
+        if (topBox) {
+          topBox.innerHTML = topList.length ? topList.map((e, idx) => `
+            <div class="rank-row">
+              <div style="display: flex; align-items: center; gap: 8px; min-width: 0;">
+                <span class="pill ${idx === 0 ? 'pill-dark' : 'pill-gray'}">#${idx + 1}</span>
+                <span style="font-weight: 500; color: var(--ink-pure); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${esc(e.tenant_name)}</span>
+              </div>
+              <div style="display: flex; gap: 6px; flex-shrink: 0;">
+                <span class="pill pill-outline">${e.user_count} 人</span>
+                <span class="pill pill-muted">${e.workspace_count} 空间</span>
+              </div>
+            </div>
+          `).join('') : '<div class="empty-state" style="padding: 18px 0;">暂无已认证企业</div>';
+        }
 
         // Service Health Radar
         const sh = d.health_status || d.system_health || {};
@@ -2432,52 +2820,6 @@
       }
     }
 
-    /* ---------- Admin Tab 4: Jump Ticket & Platform Audit ---------- */
-    async function loadAdminAudit() {
-      const tbody = document.getElementById('admin-audit-tbody');
-      tbody.innerHTML = '<tr><td colspan="7" class="empty-state">正在拉取最新底座跳传流水...</td></tr>';
-
-      try {
-        const resp = await apiFetch('/admin/audit/tickets?limit=100');
-        const list = resp.data || [];
-
-        if (list.length === 0) {
-          tbody.innerHTML = '<tr><td colspan="7" class="empty-state">暂无底座跳传与网关验签流水</td></tr>';
-          return;
-        }
-
-        tbody.innerHTML = list.map(item => {
-          let statusPill = '<span class="pill pill-muted">未知</span>';
-          if (item.status === 'VERIFIED') statusPill = '<span class="pill pill-success">原子已核销</span>';
-          else if (item.status === 'ISSUED') statusPill = '<span class="pill pill-warning">签发待核销</span>';
-          else if (item.status === 'REPLAY_BLOCKED') statusPill = '<span class="pill pill-danger">防重放拦截</span>';
-          else if (item.status === 'PLATFORM_MISMATCH') statusPill = '<span class="pill pill-danger">平台不符拦截</span>';
-          else if (item.status === 'EXPIRED') statusPill = '<span class="pill pill-muted">已超时失效</span>';
-
-          const platName = PLATFORM_LABELS[item.target_platform] || item.target_platform;
-
-          return `
-            <tr>
-              <td>
-                <span class="mono-code" title="${esc(item.ticket_id)}">${esc((item.ticket_id || '').slice(0, 18))}...</span>
-              </td>
-              <td>
-                <div style="font-weight: 500; color: var(--ink-pure);">${esc(item.username || item.user_id)}</div>
-                <div style="font-size: 11px; color: var(--ink-tertiary);">${esc(item.tenant_id)}</div>
-              </td>
-              <td><span class="pill pill-outline">${esc(platName)}</span></td>
-              <td><span class="mono-code">${esc(item.workspace_id || '-')}</span></td>
-              <td>${statusPill}</td>
-              <td style="font-size: 12px; color: var(--ink-tertiary);">${esc((item.timestamp || '').slice(0, 19).replace('T', ' '))}</td>
-              <td style="font-size: 12px; color: var(--ink-secondary);">${esc(item.detail || '-')}</td>
-            </tr>
-          `;
-        }).join('');
-      } catch (e) {
-        tbody.innerHTML = `<tr><td colspan="7" class="empty-state" style="color: var(--accent-danger);">拉取流水失败：${esc(e.message)}</td></tr>`;
-      }
-    }
-
     /* ---------- Admin Tab 5: Data Middle Platform File Sync ---------- */
     async function loadAdminSync() {
       try {
@@ -2515,6 +2857,131 @@
         await loadAdminSync();
       } catch (e) {
         showToast('执行归档失败：' + e.message);
+      }
+    }
+
+    /* ---------- Admin Tab 6: Dynamic Sub-Platform Catalog ---------- */
+    let adminPlatformsList = [];
+
+    async function loadAdminPlatforms() {
+      const tbody = document.getElementById('admin-platform-tbody');
+      if (tbody) tbody.innerHTML = '<tr><td colspan="6" class="empty-state">正在加载子平台列表...</td></tr>';
+      try {
+        const resp = await apiFetch('/admin/platforms');
+        adminPlatformsList = resp.data || [];
+        if (!adminPlatformsList.length) {
+          tbody.innerHTML = '<tr><td colspan="6" class="empty-state">暂无配置的子平台，请点击右上角新增</td></tr>';
+          return;
+        }
+        tbody.innerHTML = adminPlatformsList.map(p => {
+          const statusPill = p.status === 1
+            ? '<span class="pill pill-success">启用中</span>'
+            : '<span class="pill pill-muted">已停用</span>';
+          const toggleText = p.status === 1 ? '停用' : '启用';
+          const nextStatus = p.status === 1 ? 0 : 1;
+          return `
+            <tr>
+              <td><span class="mono-code">${p.sort_order}</span></td>
+              <td>
+                <div style="font-weight: 600; color: var(--ink-pure);">${esc(p.platform_name)}</div>
+                <div style="font-size: 11px; color: var(--ink-tertiary); margin-top: 2px;">${esc(p.description || '-')}</div>
+              </td>
+              <td><span class="pill pill-gray mono-code">${esc(p.platform_code)}</span></td>
+              <td><span class="mono-code">${esc(p.module_prefix)}</span></td>
+              <td>${statusPill}</td>
+              <td style="text-align: right;">
+                <div class="action-bar" style="justify-content: flex-end;">
+                  <button class="btn btn-secondary btn-sm" onclick="openAdminPlatformModal(${p.id})">编辑</button>
+                  <button class="btn btn-ghost btn-sm" onclick="toggleAdminPlatformStatus(${p.id}, ${nextStatus})">${toggleText}</button>
+                  <button class="btn btn-ghost btn-sm" style="color: var(--accent-danger);" onclick="deleteAdminPlatform(${p.id}, '${esc(p.platform_name)}')">删除</button>
+                </div>
+              </td>
+            </tr>
+          `;
+        }).join('');
+      } catch (e) {
+        if (tbody) tbody.innerHTML = `<tr><td colspan="6" class="empty-state" style="color: var(--accent-danger);">加载失败：${esc(e.message)}</td></tr>`;
+      }
+    }
+
+    function openAdminPlatformModal(id) {
+      const item = id ? adminPlatformsList.find(p => p.id === id) : null;
+      document.getElementById('admin-plat-id').value = item ? String(item.id) : '';
+      document.getElementById('admin-plat-modal-title').innerText = item ? `编辑子平台：${item.platform_name}` : '新增接入子平台';
+      document.getElementById('admin-plat-name').value = item ? item.platform_name : '';
+      document.getElementById('admin-plat-code').value = item ? item.platform_code : '';
+      document.getElementById('admin-plat-desc').value = item ? (item.description || '') : '';
+      document.getElementById('admin-plat-sort').value = item ? String(item.sort_order) : '100';
+      document.getElementById('admin-plat-status').value = item ? String(item.status) : '1';
+      openModal('modal-admin-platform');
+    }
+
+    async function submitAdminPlatform() {
+      const idStr = document.getElementById('admin-plat-id').value;
+      const name = document.getElementById('admin-plat-name').value.trim();
+      const code = document.getElementById('admin-plat-code').value.trim().toUpperCase();
+      const desc = document.getElementById('admin-plat-desc').value.trim();
+      const sortOrder = parseInt(document.getElementById('admin-plat-sort').value || '100', 10);
+      const statusVal = parseInt(document.getElementById('admin-plat-status').value, 10);
+
+      if (!name || !code) {
+        showToast('请填写子平台名称和平台编码 (platform_code)');
+        return;
+      }
+
+      const payload = {
+        platform_code: code,
+        platform_name: name,
+        description: desc,
+        sort_order: isNaN(sortOrder) ? 100 : sortOrder,
+        status: statusVal,
+      };
+
+      try {
+        if (idStr) {
+          await apiFetch(`/admin/platforms/${encodeURIComponent(idStr)}`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+          });
+          showToast('子平台配置已更新');
+        } else {
+          await apiFetch('/admin/platforms', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+          });
+          showToast('已新增接入子平台');
+        }
+        closeModal('modal-admin-platform');
+        await Promise.all([loadAdminPlatforms(), loadPublicPlatforms()]);
+      } catch (e) {
+        showToast('保存失败：' + e.message);
+      }
+    }
+
+    async function toggleAdminPlatformStatus(id, nextStatus) {
+      try {
+        await apiFetch(`/admin/platforms/${encodeURIComponent(id)}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ status: nextStatus }),
+        });
+        showToast(nextStatus === 1 ? '子平台已启用' : '子平台已停用');
+        await Promise.all([loadAdminPlatforms(), loadPublicPlatforms()]);
+      } catch (e) {
+        showToast('状态切换失败：' + e.message);
+      }
+    }
+
+    async function deleteAdminPlatform(id, name) {
+      if (!confirm(`确定删除接入子平台「${name}」吗？\n如只是暂时不开放，建议优先点“停用”。`)) return;
+      try {
+        await apiFetch(`/admin/platforms/${encodeURIComponent(id)}`, { method: 'DELETE' });
+        showToast(`已删除子平台 ${name}`);
+        await Promise.all([loadAdminPlatforms(), loadPublicPlatforms()]);
+      } catch (e) {
+        showToast('删除失败：' + e.message);
       }
     }
 

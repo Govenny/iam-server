@@ -108,9 +108,14 @@ def run_e2e_verification():
     assert r_dash.status_code == 200
     dash_data = r_dash.json()["data"]
     assert "total_tenants" in dash_data
-    assert "platform_jumps_breakdown" in dash_data
+    assert "enterprise_tenants" in dash_data
+    assert "enterprise_users" in dash_data
+    assert "personal_users" in dash_data
+    assert "registration_trend" in dash_data
+    assert "cert_status_breakdown" in dash_data
+    assert "platform_auth_coverage" in dash_data
     assert "health_status" in dash_data
-    print(f"  -> Dashboard stats fetched: {dash_data['total_tenants']} tenants, {dash_data['total_users']} users.")
+    print(f"  -> Dashboard stats fetched: {dash_data['enterprise_tenants']} certified enterprises, {dash_data['total_users']} users.")
 
     print("\n>>> [TEST 4] Admin Tab 2: Tenant & Enterprise Management...")
     r_tenants = client.get("/api/v1/admin/tenants", headers=admin_headers)
@@ -178,8 +183,11 @@ def run_e2e_verification():
     assert "tab-admin-dashboard" in r_ui.text
     assert "tab-admin-tenants" in r_ui.text
     assert "tab-admin-users" in r_ui.text
-    assert "tab-admin-audit" in r_ui.text
     assert "tab-admin-sync" in r_ui.text
+    assert "tab-admin-platforms" in r_ui.text
+    assert "tab-admin-audit" not in r_ui.text
+    assert "今日底座免密跳传人次" not in r_ui.text
+    assert "物理隔离工程与 K8s 算力池" not in r_ui.text
     print("  -> /ui page fully verified with all admin console structures.")
 
     print("\n>>> =================================================")

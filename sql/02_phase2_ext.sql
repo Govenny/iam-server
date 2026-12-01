@@ -46,3 +46,20 @@ CREATE TABLE IF NOT EXISTS `perm_service_subscription_grant` (
   KEY `idx_tenant_source` (`tenant_id`,`source_type`),
   KEY `idx_contract` (`source_contract_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin COMMENT='服务订阅与数据交易授权关系表';
+
+-- 8. 动态可配置接入子平台字典表（支持在线新增与修改 platform_code）
+CREATE TABLE IF NOT EXISTS `perm_sub_platform` (
+  `id` bigint unsigned NOT NULL AUTO_INCREMENT,
+  `platform_code` varchar(64) NOT NULL COMMENT '子平台唯一编码（与门户对齐，可编辑）',
+  `platform_name` varchar(128) NOT NULL COMMENT '子平台展示名称',
+  `module_prefix` varchar(128) NOT NULL COMMENT '权限白名单模块前缀',
+  `default_scope` varchar(128) NOT NULL COMMENT '默认勾选授予的权限项',
+  `description` varchar(255) NOT NULL DEFAULT '' COMMENT '子平台能力说明',
+  `sort_order` int NOT NULL DEFAULT '100' COMMENT '展示排序（升序）',
+  `status` tinyint(1) NOT NULL DEFAULT '1' COMMENT '1-启用, 0-停用',
+  `created_at` datetime(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  `updated_at` datetime(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_platform_code` (`platform_code`),
+  KEY `idx_status_sort` (`status`,`sort_order`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin COMMENT='动态接入子平台字典表';

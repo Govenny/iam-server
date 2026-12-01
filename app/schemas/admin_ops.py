@@ -2,17 +2,58 @@ from typing import List, Optional, Dict, Any
 from pydantic import BaseModel, Field
 
 
+class RegistrationTrendPoint(BaseModel):
+    date: str
+    label: str
+    total: int = 0
+    master: int = 0
+    sub: int = 0
+
+
+class TopEnterpriseItem(BaseModel):
+    tenant_id: str
+    tenant_name: str
+    user_count: int = 0
+    workspace_count: int = 0
+
+
+class PlatformAuthCoverageItem(BaseModel):
+    platform_code: str
+    platform_name: str
+    authorized_users: int = 0
+
+
 class DashboardStatsResp(BaseModel):
-    total_tenants: int = Field(0, description="租户总数")
-    enterprise_tenants: int = Field(0, description="企业租户数")
+    total_tenants: int = Field(0, description="全部租户档案数（含个人/未认证）")
+    enterprise_tenants: int = Field(0, description="严格入驻企业数（已通过企业实名认证的有效主账号数）")
     pending_cert_tenants: int = Field(0, description="待审核企业数")
-    total_users: int = Field(0, description="全域用户总数")
+    total_users: int = Field(0, description="全域有效用户总数")
     master_users: int = Field(0, description="主账号总数")
     sub_users: int = Field(0, description="子账号总数")
+    enterprise_users: int = Field(0, description="归属已认证企业租户的用户数（含主/子账号）")
+    personal_users: int = Field(0, description="个人开发者/未认证用户数")
+    today_registered_users: int = Field(0, description="今日新增注册用户数")
+    last_7d_registered_users: int = Field(0, description="近7日新增注册用户数")
+    last_14d_registered_users: int = Field(0, description="近14日新增注册用户数")
+    registration_trend: List[RegistrationTrendPoint] = Field(
+        default_factory=list, description="近14天每日注册趋势（含主/子账号）"
+    )
+    cert_status_breakdown: Dict[str, int] = Field(
+        default_factory=dict, description="租户实名认证状态分布"
+    )
+    role_breakdown: Dict[str, int] = Field(
+        default_factory=dict, description="用户标准角色分布"
+    )
+    platform_auth_coverage: List[PlatformAuthCoverageItem] = Field(
+        default_factory=list, description="各接入子平台已授权用户覆盖人数"
+    )
+    top_enterprises: List[TopEnterpriseItem] = Field(
+        default_factory=list, description="已认证企业规模Top5"
+    )
     total_workspaces: int = Field(0, description="纳管工作空间总数")
-    today_ticket_jumps: int = Field(0, description="今日底座免密跳传次数")
+    today_ticket_jumps: int = Field(0, description="今日底座免密跳传次数（兼容保留）")
     platform_jumps_breakdown: Dict[str, int] = Field(
-        default_factory=dict, description="底座子平台跳转分布"
+        default_factory=dict, description="底座子平台跳转分布（兼容保留）"
     )
     health_status: Dict[str, str] = Field(
         default_factory=dict, description="核心底层组件健康状态"
