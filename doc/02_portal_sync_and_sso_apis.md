@@ -53,9 +53,11 @@ sequenceDiagram
 ### 3.1 门户注册/登录静默双写同步 (`POST /api/v1/sync/user`)
 
 #### 业务说明
-当用户在门户完成手机号注册或登录时，门户后台异步或同步调用此接口。
-- **首次调用（新用户）**：自动在 Casdoor 创建用户，在 `uc_tenant` 创建个人租户（`PERSONAL`，`cert_level=0`），在 `perm_tenant_workspace` 创建默认工作空间（`ws_default_{portal_uid}`），在 `uc_user_profile` 创建主账号（`account_type="MASTER"`），并在 `perm_user_role_workspace` 分配管理员角色；
-- **后续调用（老用户）**：保持强幂等性，不重复建号，直接返回已关联的全局实体 ID。
+当用户在门户完成注册或登录时，门户后台异步或同步调用此接口（**完全向后兼容老报文，测试/存量接口无需强制改动即可平滑过渡**）：
+- **首次调用（新用户）**：自动在 Casdoor 创建用户，在 `uc_tenant` 创建或复用租户，在 `perm_tenant_workspace` 创建或复用默认工作空间，在 `uc_user_profile` 建档并绑定初始角色：
+  - **个人 / 企业主账号（`account_type="MASTER"`，默认）**：未传 `company_code`/`company_id` 时沿用 `ten_{portal_user_id}` 建个人或企业租户；传入 `company_code`/`company_id` 时按企业唯一编码幂等锚定同一企业租户（`ten_ent_{company_code}`），默认分配 `TENANT_ADMIN` 角色；主账号随后同步时，会自动将同企业下此前先登录的无上级子账号回挂到主账号物化路径树下；
+  - **企业子账号（`account_type="SUB"`）**：支持子账号先于企业主账号登录——若企业租户尚未创建，凭 `company_code`/`company_id` 自动初始化企业租户壳与默认工作空间并挂载为 `SUB`（不传 `role_code` 时**默认分配只读访客角色 `TENANT_VIEWER`**，避免未授权前越权操作，后续由企业主账号提权或传指定角色）。
+- **后续调用（老用户）**：按 `portal_user_id` 保持强幂等性，不重复建号，直接返回已关联的全局实体 ID；若老企业主账号补充传入 `company_code`，会自动回填旧租户 `tenant_code` 并触发同企业孤儿子账号归树。
 
 #### 请求参数
 
@@ -72,7 +74,13 @@ sequenceDiagram
 | `email` | `string` | 否 | `null` | `"zhangsan@sz.ai"` | 邮箱 |
 | `is_platform_admin` | `boolean` | 否 | `false` | `false` | 是否为数智底座超级平台管理员 |
 | `is_enterprise` | `boolean` | 否 | `false` | `false` | 是否注册即为企业用户（若为 true 初始化为企业租户） |
-| `company_name` | `string` | 否 | `""` | `"苏州数智科技有限公司"` | 企业名称（若为企业用户必填） |
+| `company_name` | `string` | 否 | `""` | `"苏州数智科技有限公司"` | 企业名称（若为企业用户建议传） |
+| `company_code` | `string` | 否 | `null` | `"CMP_9001"` | **新增可选**：企业唯一编码（用于同企业主子账号锚定归并至同一租户；与 `company_id` 等价） |
+| `company_id` | `string` | 否 | `null` | `"CMP_9001"` | **新增可选**：企业唯一 ID（`company_code` 兼容别名） |
+| `account_type` | `string` | 否 | `"MASTER"` | `"SUB"` | **新增可选**：账号主子属性（`MASTER`-主账号 / `SUB`-企业子账号） |
+| `master_portal_user_id` | `string` | 否 | `null` | `"p_9001"` | **新增可选**：所属企业主账号在门户的用户 ID（子账号可选传，用于直接/预建主子树关联） |
+| `role_code` | `string` | 否 | 主:`TENANT_ADMIN`<br/>子:`TENANT_VIEWER` | `"TENANT_VIEWER"` | **新增可选**：初始租户标准角色；未传时主账号默认 `TENANT_ADMIN`，子账号默认 `TENANT_VIEWER` |
+| `allowed_modules` | `string[]` | 否 | `["*"]` | `["platform:model_engine:module:*"]` | **新增可选**：研发模块准入白名单（仅 `role_code=TENANT_DEVELOPER` 时生效） |
 
 #### 请求报文示例（双模兼容）`
 
@@ -131,7 +139,9 @@ sequenceDiagram
       "tenant_id": "ten_p_9001",
       "tenant_type": "PERSONAL",
       "default_workspace_id": "ws_default_p_9001",
-      "is_new_user": true
+      "is_new_user": true,
+      "account_type": "MASTER",
+      "role_code": "TENANT_ADMIN"
     }
   },
   "SYS_ATTACHED": {
@@ -144,7 +154,9 @@ sequenceDiagram
     "tenant_id": "ten_p_9001",
     "tenant_type": "PERSONAL",
     "default_workspace_id": "ws_default_p_9001",
-    "is_new_user": true
+    "is_new_user": true,
+    "account_type": "MASTER",
+    "role_code": "TENANT_ADMIN"
   }
 }
 ```
@@ -192,9 +204,9 @@ sequenceDiagram
 
 #### 业务说明
 当门户侧发起企业子账号申请并审核通过后，由门户后台回调本接口同步子账号信息（用户中心前端页面不再提供直接新建子账号入口）：
-- 通过 `master_portal_user_id` 或 `tenant_id` 定位所属已实名企业租户；
+- 支持通过 `master_portal_user_id`、`tenant_id` 或 `company_code`（`company_id`）定位所属已实名企业租户；若企业主账号尚未同步但传入了 `company_code`/`company_id`，将自动创建企业租户壳并先行挂载子账号，待主账号后续同步时自动回挂到主账号物化路径树下；
 - 按 `portal_user_id` 实现强幂等：重复回调不会重复建号，直接返回已有子账号档案；
-- 自动写入物化路径树（`uc_user_profile`）并同步至 Casdoor，同时绑定初始工作空间与角色（未指定工作空间时默认授权至企业默认主空间）；
+- 自动写入物化路径树（`uc_user_profile`）并同步至 Casdoor，同时绑定初始工作空间与角色（未指定工作空间时默认授权至企业默认主空间，未指定 `role_code` 时**默认赋予只读角色 `TENANT_VIEWER`**）；
 - 同步完成后，企业主账号/管理员可在用户中心页面对该子账号的角色、模块白名单、工作空间及状态进行调整。
 
 #### 请求参数
@@ -204,8 +216,11 @@ sequenceDiagram
 | 字段名 | 类型 | 必填 | 默认值 | 示例值 | 说明 |
 | :--- | :--- | :---: | :---: | :--- | :--- |
 | `portal_user_id` | `string` | 是 | 无 | `"p_sub_9001_01"` | 门户系统该子账号的用户 ID（幂等键与 SSO 映射键） |
-| `master_portal_user_id` | `string` | 条件必填 | `""` | `"p_9001"` | 所属企业主账号在门户的用户 ID（与 `tenant_id` 二选一） |
-| `tenant_id` | `string` | 条件必填 | `""` | `"ten_p_9001"` | 所属企业租户 ID（与 `master_portal_user_id` 二选一） |
+| `master_portal_user_id` | `string` | 条件必填 | `""` | `"p_9001"` | 所属企业主账号在门户的用户 ID（与 `tenant_id` / `company_code` 三选一） |
+| `tenant_id` | `string` | 条件必填 | `""` | `"ten_p_9001"` | 所属企业租户 ID（与 `master_portal_user_id` / `company_code` 三选一） |
+| `company_code` | `string` | 条件必填 | `null` | `"CMP_9001"` | **新增可选**：所属企业唯一编码（主账号未同步时可凭此自动创建企业租户壳） |
+| `company_id` | `string` | 否 | `null` | `"CMP_9001"` | **新增可选**：所属企业唯一 ID（`company_code` 兼容别名） |
+| `company_name` | `string` | 否 | `null` | `"昆山数字智能科技有限公司"` | **新增可选**：所属企业全称（自动创建企业租户壳时使用） |
 | `parent_portal_user_id` | `string` | 否 | `""` | `""` | 直接上级门户用户 ID（选填，不传默认挂在主账号下） |
 | `username` | `string` | 是 | 无 | `"li_dev_01"` | 子账号登录名 |
 | `display_name` | `string` | 是 | 无 | `"李工"` | 员工姓名 / 显示名 |
@@ -213,7 +228,7 @@ sequenceDiagram
 | `email` | `string` | 否 | `null` | `"li@sz.ai"` | 邮箱 |
 | `password` | `string` | 否 | `null` | `null` | 初始密码（门户管理密码时可不传） |
 | `workspace_ids` | `string[]` | 否 | `null` | `["ws_default_p_9001"]` | 初始授权工作空间列表（不传默认授权企业默认空间） |
-| `role_code` | `string` | 否 | `"TENANT_DEVELOPER"` | `"TENANT_DEVELOPER"` | 初始标准角色：`TENANT_ADMIN` / `TENANT_DEVELOPER` / `TENANT_FINANCE` / `TENANT_VIEWER` |
+| `role_code` | `string` | 否 | `"TENANT_VIEWER"` | `"TENANT_VIEWER"` | 初始标准角色（默认 `TENANT_VIEWER`）：`TENANT_ADMIN` / `TENANT_DEVELOPER` / `TENANT_FINANCE` / `TENANT_VIEWER` |
 | `allowed_modules` | `string[]` | 否 | `["*"]` | `["platform:model_engine:module:*"]` | 研发模块准入白名单 |
 | `status` | `int` | 否 | `1` | `1` | 账号状态：`1-正常`，`2-冻结` |
 

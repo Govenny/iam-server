@@ -114,13 +114,49 @@ def resolve_platform_prefix(platform_code: Optional[str], db: Optional[Session] 
     return derive_module_prefix(norm)
 
 
+def is_platform_disabled(platform_code: Optional[str], db: Optional[Session] = None) -> bool:
+    """判断指定平台编码在字典中是否已被显式停用 (status != 1)。"""
+    if not platform_code or db is None:
+        return False
+    norm = platform_code.strip().upper()
+    for p in list_platforms(db, enabled_only=False):
+        if p.platform_code.upper() == norm:
+            return p.status != 1
+    return False
+
+
+def preserve_disabled_platform_modules(
+    existing_modules: List[str],
+    new_modules: List[str],
+    db: Session,
+) -> List[str]:
+    """
+    编辑研发账号勾选白名单时，自动保留原本已勾选但当前处于停用(status=0)状态平台的授权记录，
+    避免管理员临时停用某平台期间编辑其他平台时误擦除历史配置；平台恢复启用后自动还原。
+    """
+    if "*" in (new_modules or []) or "all" in (new_modules or []):
+        return list(new_modules)
+    all_platforms = list_platforms(db, enabled_only=False)
+    disabled_prefixes = [p.module_prefix for p in all_platforms if p.status != 1 and p.module_prefix]
+    if not disabled_prefixes:
+        return list(new_modules or [])
+    merged = list(new_modules or [])
+    for old_mod in (existing_modules or []):
+        if any(str(old_mod).startswith(pref) for pref in disabled_prefixes):
+            if old_mod not in merged:
+                merged.append(old_mod)
+    return merged
+
+
 def filter_modules_for_platform(
     modules_raw: List[str],
     platform_code: Optional[str] = None,
     db: Optional[Session] = None,
 ) -> List[str]:
-    """根据动态平台字典裁剪模块准入白名单，未传平台编码则返回完整清单。"""
+    """根据动态平台字典裁剪模块准入白名单，已停用平台统一返回空列表，未传平台编码则返回完整清单。"""
     raw = modules_raw or []
+    if platform_code and is_platform_disabled(platform_code, db=db):
+        return []
     if "*" in raw or "all" in raw:
         return ["*"]
     if not platform_code:

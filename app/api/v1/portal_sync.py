@@ -1,8 +1,10 @@
+import hashlib
 import logging
 import json
+import re
 import uuid
 import httpx
-from typing import Optional, Dict, Any, List
+from typing import Optional, Dict, Any, List, Tuple
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
@@ -49,11 +51,176 @@ logger = logging.getLogger("iam-service.portal_sync")
 router = APIRouter(tags=["门户同步与SSO"])
 
 
+def _normalize_company_slug(company_code: str) -> str:
+    """将门户企业编码清洗为满足长度与字符集约束的租户/空间标识片段。"""
+    raw = (company_code or "").strip()
+    cleaned = re.sub(r"[^A-Za-z0-9_-]", "_", raw).strip("_")
+    if not cleaned:
+        cleaned = hashlib.md5(raw.encode("utf-8")).hexdigest()[:12]
+    if len(cleaned) > 40:
+        digest = hashlib.md5(raw.encode("utf-8")).hexdigest()[:8]
+        cleaned = f"{cleaned[:28]}_{digest}"
+    return cleaned
+
+
+def _get_or_create_enterprise_tenant_and_ws(
+    db: Session,
+    company_code: str,
+    company_name: str = "",
+    legal_person_name: Optional[str] = None,
+) -> Tuple[UcTenant, PermTenantWorkspace]:
+    """
+    按企业唯一编码 (company_code) 幂等获取或创建企业租户及其默认工作空间。
+    兼容过渡期未传 company_code 的老企业租户：若按名称匹配到 code_* 老租户且无编码冲突，则自动回填 tenant_code。
+    """
+    code_raw = (company_code or "").strip()
+    code_key = code_raw[:64]
+    slug = _normalize_company_slug(code_raw)
+    target_tid = f"ten_ent_{slug}"[:64]
+    cname = (company_name or "").strip()
+
+    tenant = (
+        db.query(UcTenant)
+        .filter(
+            (UcTenant.tenant_code == code_key) | (UcTenant.tenant_id == target_tid),
+            UcTenant.is_deleted == 0,
+        )
+        .first()
+    )
+
+    if not tenant and cname:
+        legacy_tenant = (
+            db.query(UcTenant)
+            .filter(
+                UcTenant.tenant_type == "ENTERPRISE",
+                UcTenant.tenant_name == cname,
+                UcTenant.tenant_code.like("code_%"),
+                UcTenant.is_deleted == 0,
+            )
+            .first()
+        )
+        if legacy_tenant:
+            conflict = (
+                db.query(UcTenant)
+                .filter(UcTenant.tenant_code == code_key, UcTenant.tenant_id != legacy_tenant.tenant_id)
+                .first()
+            )
+            if not conflict:
+                legacy_tenant.tenant_code = code_key
+                db.flush()
+            tenant = legacy_tenant
+
+    if not tenant:
+        candidate_tid = target_tid
+        if db.query(UcTenant).filter_by(tenant_id=candidate_tid).first():
+            candidate_tid = f"ten_ent_{slug[:36]}_{uuid.uuid4().hex[:6]}"[:64]
+
+        candidate_org = f"org_ent_{slug}"[:128]
+        if db.query(UcTenant).filter_by(org_name=candidate_org).first():
+            candidate_org = f"org_ent_{slug[:64]}_{uuid.uuid4().hex[:6]}"[:128]
+
+        tenant = UcTenant(
+            tenant_id=candidate_tid,
+            tenant_type="ENTERPRISE",
+            org_name=candidate_org,
+            tenant_code=code_key,
+            tenant_name=cname or f"企业_{code_key}",
+            cert_level=2,
+            cert_status=2,
+            legal_person_name=legal_person_name,
+        )
+        db.add(tenant)
+        db.flush()
+    else:
+        if legal_person_name and not tenant.legal_person_name:
+            tenant.legal_person_name = legal_person_name
+        if cname and (
+            not tenant.tenant_name
+            or tenant.tenant_name.startswith("企业_")
+            or tenant.tenant_name == code_key
+        ):
+            tenant.tenant_name = cname
+
+    ws = (
+        db.query(PermTenantWorkspace)
+        .filter_by(tenant_id=tenant.tenant_id, is_default=1, status=1)
+        .first()
+    )
+    if not ws:
+        candidate_ws_id = f"ws_default_ent_{slug}"[:64]
+        if db.query(PermTenantWorkspace).filter_by(workspace_id=candidate_ws_id).first():
+            candidate_ws_id = f"ws_default_ent_{uuid.uuid4().hex[:8]}"
+        ws = PermTenantWorkspace(
+            workspace_id=candidate_ws_id,
+            tenant_id=tenant.tenant_id,
+            workspace_name="默认工作空间",
+            is_default=1,
+            k8s_namespace=f"ns-ent-{slug[:40].lower()}"[:64],
+            quota_config_json={"cpu": "8C", "memory": "32G", "storage": "100G"},
+            status=1,
+        )
+        db.add(ws)
+        db.flush()
+
+    return tenant, ws
+
+
+def _reparent_orphan_subs(db: Session, tenant_id: str, master_profile: UcUserProfile) -> int:
+    """当企业主账号登录/同步后，将同租户下此前先落库的无上级子账号自动回挂到主账号物化路径树下。"""
+    subs = (
+        db.query(UcUserProfile)
+        .filter(
+            UcUserProfile.tenant_id == tenant_id,
+            UcUserProfile.account_type == "SUB",
+            UcUserProfile.is_deleted == 0,
+        )
+        .all()
+    )
+    reparented = 0
+    for sub in subs:
+        cur_path = sub.tree_path or ""
+        needs_reparent = (sub.parent_user_id == "") or (
+            sub.parent_user_id == master_profile.user_id
+            and not cur_path.startswith(master_profile.tree_path)
+        )
+        if not needs_reparent:
+            continue
+
+        old_path = cur_path or f"/{sub.user_id}/"
+        new_path = f"{master_profile.tree_path}{sub.user_id}/"
+        sub.parent_user_id = master_profile.user_id
+        sub.tree_path = new_path
+        sub.depth_level = master_profile.depth_level + 1
+        reparented += 1
+
+        for desc in subs:
+            if desc.user_id != sub.user_id and (desc.tree_path or "").startswith(old_path):
+                desc.tree_path = new_path + desc.tree_path[len(old_path):]
+                desc.depth_level = len([seg for seg in desc.tree_path.split("/") if seg])
+
+    if reparented:
+        db.flush()
+    return reparented
+
+
 def sync_user_internal(db: Session, req: PortalUserSyncReq) -> PortalUserSyncResp:
     """
     Idempotent logic to synchronize portal user with Casdoor and local extensions.
     Reused by both POST /sync/user and JIT lazy-loading.
     """
+    effective_company_code = (req.company_code or req.company_id or "").strip()
+    raw_account_type = (req.account_type or "").strip().upper()
+    if raw_account_type and raw_account_type not in ("MASTER", "SUB"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"无效的账号类型 '{req.account_type}'，仅支持 MASTER 或 SUB",
+        )
+    if req.role_code and not req.is_platform_admin and req.role_code not in VALID_SUB_SYNC_ROLES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"无效的租户角色编码: {req.role_code}",
+        )
+
     # 1. Check if user already exists
     profile = (
         db.query(UcUserProfile)
@@ -67,6 +234,7 @@ def sync_user_internal(db: Session, req: PortalUserSyncReq) -> PortalUserSyncRes
     if profile:
         # Existing user - fetch tenant and default workspace
         tenant = db.query(UcTenant).filter_by(tenant_id=profile.tenant_id).first()
+        changed = False
         if req.is_platform_admin and tenant:
             # 自动修复平台管理员历史残留的个人租户与空间名称
             if tenant.tenant_type != "ENTERPRISE" or "个人空间" in (tenant.tenant_name or ""):
@@ -74,7 +242,39 @@ def sync_user_internal(db: Session, req: PortalUserSyncReq) -> PortalUserSyncRes
                 tenant.tenant_name = req.company_name or "数智中台运营中心"
                 tenant.cert_status = 2
                 tenant.is_exempt_billing = 1
-                db.commit()
+                changed = True
+        elif tenant and effective_company_code and profile.account_type == "MASTER":
+            if tenant.tenant_type == "ENTERPRISE" or req.is_enterprise:
+                code_key = effective_company_code[:64]
+                if tenant.tenant_code != code_key and (tenant.tenant_code or "").startswith("code_"):
+                    conflict = (
+                        db.query(UcTenant)
+                        .filter(UcTenant.tenant_code == code_key, UcTenant.tenant_id != tenant.tenant_id)
+                        .first()
+                    )
+                    if not conflict:
+                        tenant.tenant_code = code_key
+                        changed = True
+                if req.company_name and req.company_name.strip():
+                    if (
+                        not tenant.tenant_name
+                        or "个人空间" in tenant.tenant_name
+                        or tenant.tenant_name.startswith("企业_")
+                    ):
+                        tenant.tenant_name = req.company_name.strip()
+                        changed = True
+                if tenant.tenant_type != "ENTERPRISE" and req.is_enterprise:
+                    tenant.tenant_type = "ENTERPRISE"
+                    tenant.cert_level = 2
+                    tenant.cert_status = 2
+                    changed = True
+
+        if tenant and tenant.tenant_type == "ENTERPRISE" and profile.account_type == "MASTER":
+            if _reparent_orphan_subs(db, tenant.tenant_id, profile) > 0:
+                changed = True
+
+        if changed:
+            db.commit()
 
         ws = (
             db.query(PermTenantWorkspace)
@@ -82,15 +282,177 @@ def sync_user_internal(db: Session, req: PortalUserSyncReq) -> PortalUserSyncRes
             .first()
         )
         ws_id = ws.workspace_id if ws else ""
+        rb_query = db.query(PermUserRoleWorkspace).filter_by(
+            user_id=profile.user_id, tenant_id=profile.tenant_id
+        )
+        role_binding = (
+            rb_query.filter_by(workspace_id=ws_id).first() if ws_id else None
+        ) or rb_query.first()
+        if not ws_id and role_binding:
+            ws_id = role_binding.workspace_id
+        default_role = "TENANT_ADMIN" if profile.account_type == "MASTER" else "TENANT_VIEWER"
+        role_code = role_binding.role_code if role_binding else default_role
         return PortalUserSyncResp(
             user_id=profile.user_id,
             tenant_id=profile.tenant_id,
             tenant_type=tenant.tenant_type if tenant else "ENTERPRISE",
             default_workspace_id=ws_id,
             is_new_user=False,
+            account_type=profile.account_type,
+            role_code=role_code,
         )
 
     # 2. New user registration / first synchronization
+    effective_account_type = "MASTER" if req.is_platform_admin else (raw_account_type or "MASTER")
+    is_ent = bool(
+        req.is_platform_admin
+        or req.is_enterprise
+        or effective_company_code
+        or effective_account_type == "SUB"
+    )
+
+    # Branch 2A: Enterprise Sub-Account (supports out-of-order login before master arrives)
+    if effective_account_type == "SUB":
+        master_profile: Optional[UcUserProfile] = None
+        tenant: Optional[UcTenant] = None
+        ws: Optional[PermTenantWorkspace] = None
+
+        master_puid = (req.master_portal_user_id or "").strip()
+        if master_puid:
+            master_profile = (
+                db.query(UcUserProfile)
+                .filter(
+                    UcUserProfile.portal_user_id == master_puid,
+                    UcUserProfile.is_deleted == 0,
+                )
+                .first()
+            )
+            if master_profile:
+                tenant = db.query(UcTenant).filter_by(tenant_id=master_profile.tenant_id, is_deleted=0).first()
+                if not tenant or tenant.tenant_type != "ENTERPRISE" or tenant.cert_level < 2:
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail="所属租户尚未完成企业实名认证，无法同步企业子账号",
+                    )
+                ws = (
+                    db.query(PermTenantWorkspace)
+                    .filter_by(tenant_id=tenant.tenant_id, is_default=1, status=1)
+                    .first()
+                )
+                if not ws:
+                    ws = PermTenantWorkspace(
+                        workspace_id=f"ws_default_{uuid.uuid4().hex[:8]}",
+                        tenant_id=tenant.tenant_id,
+                        workspace_name="默认工作空间",
+                        is_default=1,
+                        k8s_namespace=f"ns-{tenant.tenant_id[:40].lower()}"[:64],
+                        quota_config_json={"cpu": "8C", "memory": "32G", "storage": "100G"},
+                        status=1,
+                    )
+                    db.add(ws)
+                    db.flush()
+
+        if tenant is None:
+            if not effective_company_code:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="同步企业子账号时需提供 company_code(或 company_id) 或已同步的 master_portal_user_id",
+                )
+            tenant, ws = _get_or_create_enterprise_tenant_and_ws(
+                db,
+                effective_company_code,
+                (req.company_name or "").strip(),
+            )
+            if not master_profile:
+                master_profile = (
+                    db.query(UcUserProfile)
+                    .filter_by(tenant_id=tenant.tenant_id, account_type="MASTER", is_deleted=0)
+                    .first()
+                )
+
+        existing_uname = (
+            db.query(UcUserProfile)
+            .filter(
+                (UcUserProfile.casdoor_user_id == req.username)
+                | (UcUserProfile.user_id == req.username),
+                UcUserProfile.is_deleted == 0,
+            )
+            .first()
+        )
+        if existing_uname:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"子账号用户名 '{req.username}' 已被占用",
+            )
+
+        casdoor_client.create_user(
+            username=req.username,
+            display_name=req.display_name,
+            phone=req.phone or "",
+            email=req.email or "",
+        )
+
+        user_id = f"usr_sub_{req.portal_user_id}"
+        if len(user_id) > 64 or db.query(UcUserProfile).filter_by(user_id=user_id).first():
+            user_id = f"usr_sub_{uuid.uuid4().hex[:8]}"
+
+        if master_profile:
+            parent_user_id = master_profile.user_id
+            tree_path = f"{master_profile.tree_path}{user_id}/"
+            depth_level = master_profile.depth_level + 1
+        elif master_puid:
+            predicted_master_uid = f"usr_{master_puid}"[:64]
+            parent_user_id = predicted_master_uid
+            tree_path = f"/{predicted_master_uid}/{user_id}/"
+            depth_level = 2
+        else:
+            parent_user_id = ""
+            tree_path = f"/{user_id}/"
+            depth_level = 2
+
+        sub_profile = UcUserProfile(
+            user_id=user_id,
+            portal_user_id=req.portal_user_id,
+            casdoor_user_id=req.username,
+            tenant_id=tenant.tenant_id,
+            account_type="SUB",
+            parent_user_id=parent_user_id,
+            tree_path=tree_path,
+            depth_level=depth_level,
+            quota_share_enabled=1,
+            status=1,
+        )
+        db.add(sub_profile)
+        db.flush()
+
+        initial_role = req.role_code or "TENANT_VIEWER"
+        allowed_modules = (
+            req.allowed_modules if req.allowed_modules is not None else ["*"]
+        ) if initial_role == "TENANT_DEVELOPER" else ["*"]
+        db.add(
+            PermUserRoleWorkspace(
+                tenant_id=tenant.tenant_id,
+                user_id=user_id,
+                workspace_id=ws.workspace_id,
+                role_code=initial_role,
+                allowed_modules=allowed_modules,
+            )
+        )
+        db.commit()
+        logger.info(
+            f"Successfully synchronized new portal sub-account: {user_id}, tenant: {tenant.tenant_id}"
+        )
+        return PortalUserSyncResp(
+            user_id=user_id,
+            tenant_id=tenant.tenant_id,
+            tenant_type=tenant.tenant_type,
+            default_workspace_id=ws.workspace_id,
+            is_new_user=True,
+            account_type="SUB",
+            role_code=initial_role,
+        )
+
+    # Branch 2B: Personal User or Enterprise Master Account
     # Step A: Sync to Casdoor
     casdoor_client.create_user(
         username=req.username,
@@ -99,52 +461,64 @@ def sync_user_internal(db: Session, req: PortalUserSyncReq) -> PortalUserSyncRes
         email=req.email or "",
     )
 
-    # Step B: Determine IDs
+    # Step B: Determine User ID
     user_id = f"usr_{req.portal_user_id}"
-    tenant_id = f"ten_{req.portal_user_id}"
-    workspace_id = f"ws_default_{req.portal_user_id}"
 
-    # Step C: Create Tenant (UcTenant)
-    if req.is_enterprise:
-        tenant_type = "ENTERPRISE"
-        cert_level = 2
-        cert_status = 2
-        tenant_name = req.company_name or f"{req.display_name}的企业"
+    # Step C & D: Create or Reuse Enterprise Tenant + Default Workspace
+    if is_ent and effective_company_code and not req.is_platform_admin:
+        ent_name = (req.company_name or "").strip() or f"{req.display_name}的企业"
+        tenant, ws = _get_or_create_enterprise_tenant_and_ws(
+            db,
+            effective_company_code,
+            ent_name,
+            legal_person_name=req.display_name,
+        )
+        tenant_id = tenant.tenant_id
+        tenant_type = tenant.tenant_type
+        workspace_id = ws.workspace_id
     else:
-        tenant_type = "PERSONAL"
-        cert_level = 0
-        cert_status = 0
-        tenant_name = f"{req.display_name}的个人空间"
+        tenant_id = f"ten_{req.portal_user_id}"
+        workspace_id = f"ws_default_{req.portal_user_id}"
 
-    tenant = db.query(UcTenant).filter_by(tenant_id=tenant_id).first()
-    if not tenant:
-        tenant = UcTenant(
-            tenant_id=tenant_id,
-            tenant_type=tenant_type,
-            org_name=f"org_{req.portal_user_id}",
-            tenant_code=f"code_{req.portal_user_id}",
-            tenant_name=tenant_name,
-            cert_level=cert_level,
-            cert_status=cert_status,
-            legal_person_name=req.display_name if req.is_enterprise else None,
-        )
-        db.add(tenant)
-        db.flush()
+        if is_ent:
+            tenant_type = "ENTERPRISE"
+            cert_level = 2
+            cert_status = 2
+            tenant_name = (req.company_name or "").strip() or f"{req.display_name}的企业"
+        else:
+            tenant_type = "PERSONAL"
+            cert_level = 0
+            cert_status = 0
+            tenant_name = f"{req.display_name}的个人空间"
 
-    # Step D: Create Default Workspace (PermTenantWorkspace)
-    ws = db.query(PermTenantWorkspace).filter_by(workspace_id=workspace_id).first()
-    if not ws:
-        ws = PermTenantWorkspace(
-            workspace_id=workspace_id,
-            tenant_id=tenant_id,
-            workspace_name="默认工作空间",
-            is_default=1,
-            k8s_namespace=f"ns-{req.portal_user_id}",
-            quota_config_json={"cpu": "8C", "memory": "32G", "storage": "100G"},
-            status=1,
-        )
-        db.add(ws)
-        db.flush()
+        tenant = db.query(UcTenant).filter_by(tenant_id=tenant_id).first()
+        if not tenant:
+            tenant = UcTenant(
+                tenant_id=tenant_id,
+                tenant_type=tenant_type,
+                org_name=f"org_{req.portal_user_id}",
+                tenant_code=f"code_{req.portal_user_id}",
+                tenant_name=tenant_name,
+                cert_level=cert_level,
+                cert_status=cert_status,
+                legal_person_name=req.display_name if is_ent else None,
+            )
+            db.add(tenant)
+            db.flush()
+
+        ws = db.query(PermTenantWorkspace).filter_by(workspace_id=workspace_id).first()
+        if not ws:
+            ws = PermTenantWorkspace(
+                workspace_id=workspace_id,
+                tenant_id=tenant_id,
+                workspace_name="默认工作空间",
+                is_default=1,
+                k8s_namespace=f"ns-{req.portal_user_id}",
+                quota_config_json={"cpu": "8C", "memory": "32G", "storage": "100G"},
+                status=1,
+            )
+            db.add(ws)
+            db.flush()
 
     # Step E: Create User Profile (UcUserProfile)
     profile = UcUserProfile(
@@ -162,14 +536,20 @@ def sync_user_internal(db: Session, req: PortalUserSyncReq) -> PortalUserSyncRes
     db.add(profile)
     db.flush()
 
+    if tenant.tenant_type == "ENTERPRISE":
+        _reparent_orphan_subs(db, tenant_id, profile)
+
     # Step F: Bind Initial Role and Workspace (PermUserRoleWorkspace)
-    initial_role = "PLATFORM_ADMIN" if req.is_platform_admin else "TENANT_ADMIN"
+    initial_role = "PLATFORM_ADMIN" if req.is_platform_admin else (req.role_code or "TENANT_ADMIN")
+    allowed_modules = (
+        req.allowed_modules if req.allowed_modules is not None else ["*"]
+    ) if initial_role == "TENANT_DEVELOPER" else ["*"]
     role_binding = PermUserRoleWorkspace(
         tenant_id=tenant_id,
         user_id=user_id,
         workspace_id=workspace_id,
         role_code=initial_role,
-        allowed_modules=["*"],
+        allowed_modules=allowed_modules,
     )
     db.add(role_binding)
 
@@ -182,6 +562,8 @@ def sync_user_internal(db: Session, req: PortalUserSyncReq) -> PortalUserSyncRes
         tenant_type=tenant_type,
         default_workspace_id=workspace_id,
         is_new_user=True,
+        account_type="MASTER",
+        role_code=initial_role,
     )
 
 
@@ -274,41 +656,68 @@ def sync_sub_account(req: PortalSubAccountSyncReq, db: Session = Depends(get_db)
             detail="账号状态仅支持 1(正常) 或 2(冻结)",
         )
 
-    # 1. 定位所属企业主账号与租户
-    master_profile = None
-    if req.master_portal_user_id and req.master_portal_user_id.strip():
-        master_profile = (
-            db.query(UcUserProfile)
-            .filter(
-                UcUserProfile.portal_user_id == req.master_portal_user_id.strip(),
-                UcUserProfile.is_deleted == 0,
-            )
-            .first()
-        )
-    elif req.tenant_id and req.tenant_id.strip():
-        master_profile = (
-            db.query(UcUserProfile)
-            .filter(
-                UcUserProfile.tenant_id == req.tenant_id.strip(),
-                UcUserProfile.account_type == "MASTER",
-                UcUserProfile.is_deleted == 0,
-            )
-            .first()
-        )
-    else:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="master_portal_user_id 与 tenant_id 至少需提供一个",
-        )
+    # 1. 定位所属企业主账号与租户（支持在主账号未同步时凭 company_code/company_id 自动创建企业壳）
+    effective_company_code = (req.company_code or req.company_id or "").strip()
+    master_puid = (req.master_portal_user_id or "").strip()
+    req_tid = (req.tenant_id or "").strip()
 
-    if not master_profile:
+    master_profile: Optional[UcUserProfile] = None
+    tenant: Optional[UcTenant] = None
+
+    if master_puid:
+        master_profile = (
+            db.query(UcUserProfile)
+            .filter(
+                UcUserProfile.portal_user_id == master_puid,
+                UcUserProfile.is_deleted == 0,
+            )
+            .first()
+        )
+        if master_profile:
+            tenant = db.query(UcTenant).filter_by(tenant_id=master_profile.tenant_id, is_deleted=0).first()
+
+    if tenant is None and req_tid:
+        tenant = db.query(UcTenant).filter_by(tenant_id=req_tid, is_deleted=0).first()
+        if tenant and not master_profile:
+            master_profile = (
+                db.query(UcUserProfile)
+                .filter(
+                    UcUserProfile.tenant_id == tenant.tenant_id,
+                    UcUserProfile.account_type == "MASTER",
+                    UcUserProfile.is_deleted == 0,
+                )
+                .first()
+            )
+
+    if tenant is None and effective_company_code:
+        tenant, _ = _get_or_create_enterprise_tenant_and_ws(
+            db,
+            effective_company_code,
+            (req.company_name or "").strip(),
+        )
+        if not master_profile:
+            master_profile = (
+                db.query(UcUserProfile)
+                .filter(
+                    UcUserProfile.tenant_id == tenant.tenant_id,
+                    UcUserProfile.account_type == "MASTER",
+                    UcUserProfile.is_deleted == 0,
+                )
+                .first()
+            )
+
+    if not tenant:
+        if not master_puid and not req_tid and not effective_company_code:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="master_portal_user_id、tenant_id 与 company_code 至少需提供一个",
+            )
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="未找到所属企业主账号，请先调用 /api/v1/sync/user 同步企业主账号",
+            detail="未找到所属企业主账号或企业租户，请先同步企业主账号或提供 company_code",
         )
 
-    tenant = db.query(UcTenant).filter_by(tenant_id=master_profile.tenant_id).first()
-    if not tenant or tenant.tenant_type != "ENTERPRISE" or tenant.cert_level < 2:
+    if tenant.tenant_type != "ENTERPRISE" or tenant.cert_level < 2:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="所属租户尚未完成企业实名认证，无法同步企业子账号",
@@ -396,8 +805,18 @@ def sync_sub_account(req: PortalSubAccountSyncReq, db: Session = Depends(get_db)
     if len(candidate_uid) > 64 or db.query(UcUserProfile).filter_by(user_id=candidate_uid).first():
         candidate_uid = f"usr_sub_{uuid.uuid4().hex[:8]}"
 
-    tree_path = f"{parent_profile.tree_path}{candidate_uid}/"
-    depth_level = parent_profile.depth_level + 1
+    if parent_profile:
+        parent_uid = parent_profile.user_id
+        tree_path = f"{parent_profile.tree_path}{candidate_uid}/"
+        depth_level = parent_profile.depth_level + 1
+    elif master_puid:
+        parent_uid = f"usr_{master_puid}"[:64]
+        tree_path = f"/{parent_uid}/{candidate_uid}/"
+        depth_level = 2
+    else:
+        parent_uid = ""
+        tree_path = f"/{candidate_uid}/"
+        depth_level = 2
 
     # 4. 校验目标工作空间（未指定则自动绑定企业默认空间）
     if req.workspace_ids:
@@ -424,7 +843,19 @@ def sync_sub_account(req: PortalSubAccountSyncReq, db: Session = Depends(get_db)
             .filter_by(tenant_id=tenant.tenant_id, is_default=1, status=1)
             .first()
         )
-        target_ws_ids = [default_ws.workspace_id] if default_ws else []
+        if not default_ws:
+            default_ws = PermTenantWorkspace(
+                workspace_id=f"ws_default_{uuid.uuid4().hex[:8]}",
+                tenant_id=tenant.tenant_id,
+                workspace_name="默认工作空间",
+                is_default=1,
+                k8s_namespace=f"ns-{tenant.tenant_id[:40].lower()}"[:64],
+                quota_config_json={"cpu": "8C", "memory": "32G", "storage": "100G"},
+                status=1,
+            )
+            db.add(default_ws)
+            db.flush()
+        target_ws_ids = [default_ws.workspace_id]
 
     # 5. 同步至 Casdoor 用户池
     casdoor_client.create_user(
@@ -442,7 +873,7 @@ def sync_sub_account(req: PortalSubAccountSyncReq, db: Session = Depends(get_db)
         casdoor_user_id=req.username,
         tenant_id=tenant.tenant_id,
         account_type="SUB",
-        parent_user_id=parent_profile.user_id,
+        parent_user_id=parent_uid,
         tree_path=tree_path,
         depth_level=depth_level,
         quota_share_enabled=1,
@@ -480,7 +911,7 @@ def sync_sub_account(req: PortalSubAccountSyncReq, db: Session = Depends(get_db)
             display_name=req.display_name,
             tenant_id=tenant.tenant_id,
             account_type="SUB",
-            parent_user_id=parent_profile.user_id,
+            parent_user_id=parent_uid,
             tree_path=tree_path,
             depth_level=depth_level,
             workspaces=target_ws_ids,
@@ -510,7 +941,8 @@ def _map_portal_sso_user(raw: Dict[str, Any]) -> Dict[str, Any]:
         or uname.lower() == "admin"
     )
     is_ent = bool(is_admin or company_id or company_name)
-    return {
+
+    mapped: Dict[str, Any] = {
         "portal_user_id": portal_uid,
         "username": uname,
         "display_name": dname,
@@ -520,6 +952,27 @@ def _map_portal_sso_user(raw: Dict[str, Any]) -> Dict[str, Any]:
         "is_enterprise": is_ent,
         "company_name": "数智中台运营中心" if (is_admin and company_name in ("", "门户")) else company_name,
     }
+    if company_id and not is_admin:
+        mapped["company_code"] = company_id
+
+    raw_acc_type = str(raw.get("account_type") or raw.get("accountType") or "").strip().upper()
+    master_puid = str(
+        raw.get("master_portal_user_id")
+        or raw.get("masterPortalUserId")
+        or raw.get("masterUserId")
+        or ""
+    ).strip()
+    if master_puid == portal_uid:
+        master_puid = ""
+    if raw_acc_type not in ("MASTER", "SUB"):
+        raw_acc_type = "SUB" if master_puid else ""
+
+    if raw_acc_type and not is_admin:
+        mapped["account_type"] = raw_acc_type
+    if master_puid and not is_admin:
+        mapped["master_portal_user_id"] = master_puid
+
+    return mapped
 
 
 @router.get(
@@ -743,11 +1196,12 @@ def pull_directory_from_portal(
             synced_companies += 1
     db.commit()
 
+    mapped_users = [_map_portal_sso_user(u) for u in users]
+    mapped_users = [m for m in mapped_users if m["portal_user_id"]]
+    mapped_users.sort(key=lambda m: 1 if m.get("account_type") == "SUB" else 0)
+
     synced_users = 0
-    for u in users:
-        mapped = _map_portal_sso_user(u)
-        if not mapped["portal_user_id"]:
-            continue
+    for mapped in mapped_users:
         sync_resp = sync_user_internal(db, PortalUserSyncReq(**mapped))
         if sync_resp.is_new_user:
             synced_users += 1
@@ -895,77 +1349,6 @@ def query_user_info(
         STATUS="ACTIVE" if profile.status == 1 else "INACTIVE",
     )
     return ResponseModel(data=resp, api_name="queryUserInfo")
-
-
-@router.post(
-    "/sync/export-data-middle-platform",
-    response_model=ResponseModel[Dict[str, Any]],
-    summary="数据中台对接日文件导出 (国家中试基地规范第3章)",
-)
-def export_data_middle_platform(
-    target_dir: Optional[str] = None,
-    db: Session = Depends(get_db),
-):
-    """
-    国家工业中试基地与数智中台 统一接口规范 3.2 数据上传明细接口:
-    - 3.2.1 用户信息-日文件 (USER_INFO_{YYYYMMDD}.000): USER_ID|USER_NAME|PROVINCE_CODE|EPARCHY_CODE
-    - 3.2.2 用户属性信息-日文件 (USER_ATTR_{YYYYMMDD}.000): USER_ID|ATTR_TYPE|ATTR_NAME|ATTR_VALUE
-    - 3.6.3 原子性保障: 写入 .tmp 临时文件后，通过原子重命名完成。
-    """
-    import os
-    from datetime import datetime
-
-    date_str = datetime.now().strftime("%Y%m%d")
-    out_dir = target_dir or os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "upload", "user")
-    os.makedirs(out_dir, exist_ok=True)
-
-    user_info_file = os.path.join(out_dir, f"USER_INFO_{date_str}.000")
-    user_info_tmp = f"{user_info_file}.tmp"
-    user_attr_file = os.path.join(out_dir, f"USER_ATTR_{date_str}.000")
-    user_attr_tmp = f"{user_attr_file}.tmp"
-
-    profiles = db.query(UcUserProfile).filter_by(is_deleted=0).all()
-    user_lines = []
-    attr_lines = []
-
-    for p in profiles:
-        tenant = db.query(UcTenant).filter_by(tenant_id=p.tenant_id).first()
-        org_name = (tenant.tenant_name if tenant else None) or p.casdoor_user_id
-        # 3.2.1 USER_ID|USER_NAME|PROVINCE_CODE|EPARCHY_CODE
-        user_lines.append(f"{p.user_id}|{org_name}|32|3205\n")
-
-        # 3.2.2 USER_ID|ATTR_TYPE|ATTR_NAME|ATTR_VALUE
-        attr_lines.append(f"{p.user_id}|1|ACCOUNT_TYPE|{p.account_type}\n")
-        if tenant:
-            attr_lines.append(f"{p.user_id}|2|TENANT_TYPE|{tenant.tenant_type}\n")
-            attr_lines.append(f"{p.user_id}|4|QUALIFICATION_LEVEL|LEVEL_{tenant.cert_level}\n")
-            if tenant.credit_code:
-                attr_lines.append(f"{p.user_id}|2|CREDIT_CODE|{tenant.credit_code}\n")
-
-    # 3.6.3 原子写入 USER_INFO
-    with open(user_info_tmp, "w", encoding="utf-8") as f:
-        f.writelines(user_lines)
-    if os.path.exists(user_info_file):
-        os.remove(user_info_file)
-    os.rename(user_info_tmp, user_info_file)
-
-    # 3.6.3 原子写入 USER_ATTR
-    with open(user_attr_tmp, "w", encoding="utf-8") as f:
-        f.writelines(attr_lines)
-    if os.path.exists(user_attr_file):
-        os.remove(user_attr_file)
-    os.rename(user_attr_tmp, user_attr_file)
-
-    result_data = {
-        "status": "SUCCESS",
-        "date_str": date_str,
-        "user_info_file": os.path.basename(user_info_file),
-        "user_info_count": len(user_lines),
-        "user_attr_file": os.path.basename(user_attr_file),
-        "user_attr_count": len(attr_lines),
-        "export_directory": out_dir,
-    }
-    return ResponseModel(data=result_data, api_name="exportDataMiddlePlatform")
 
 
 def _resolve_master_user_id(profile: UcUserProfile) -> str:

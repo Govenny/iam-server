@@ -13,8 +13,10 @@ from app.core.platform_catalog import (
     derive_default_scope,
     derive_module_prefix,
     invalidate_all_perm_caches,
+    invalidate_user_perm_cache,
     list_platforms,
     normalize_platform_code,
+    preserve_disabled_platform_modules,
 )
 from app.api.deps import AuthContext, get_current_context
 from app.models.tenant import UcTenant
@@ -487,14 +489,19 @@ def list_all_users(
     )
     user_roles: Dict[str, List[str]] = {}
     user_ws: Dict[str, List[str]] = {}
+    user_mods: Dict[str, List[str]] = {}
     for b in bindings:
         user_roles.setdefault(b.user_id, []).append(b.role_code)
         user_ws.setdefault(b.user_id, []).append(b.workspace_id)
+        for m in (b.allowed_modules or []):
+            user_mods.setdefault(b.user_id, []).append(m)
 
     results = []
     for profile, tenant in rows:
         roles = list(dict.fromkeys(user_roles.get(profile.user_id, [])))
         workspaces = list(dict.fromkeys(user_ws.get(profile.user_id, [])))
+        allowed_modules = list(dict.fromkeys(user_mods.get(profile.user_id, [])))
+        primary_role = roles[0] if roles else ("TENANT_ADMIN" if profile.account_type == "MASTER" else "TENANT_VIEWER")
         t_name = (tenant.tenant_name if tenant else None) or profile.tenant_id
         results.append(
             AdminUserItemResp(
@@ -506,8 +513,10 @@ def list_all_users(
                 account_type=profile.account_type,
                 depth_level=profile.depth_level,
                 workspace_count=user_ws_counts.get(profile.user_id, 0),
+                role_code=primary_role,
                 roles=roles,
                 workspaces=workspaces,
+                allowed_modules=allowed_modules,
                 created_at=profile.created_at.strftime("%Y-%m-%d %H:%M:%S") if profile.created_at else "",
             )
         )
@@ -518,7 +527,7 @@ def list_all_users(
 @router.put(
     "/users/{user_id}/status",
     response_model=ResponseModel[AdminUserItemResp],
-    summary="平台超管重设角色或重置密码",
+    summary="平台超管重设角色、子平台准入白名单或重置密码",
 )
 def update_user_status(
     user_id: str,
@@ -535,6 +544,9 @@ def update_user_status(
             detail=f"未找到用户 {user_id}",
         )
 
+    bindings = db.query(PermUserRoleWorkspace).filter_by(user_id=user_id).all()
+    affected_ws_ids = [b.workspace_id for b in bindings]
+
     if req.role_code:
         # 保护系统核心超级管理员账号，防止被误操作降权
         if (profile.casdoor_user_id in ["admin", "admin_ops"] or profile.user_id in ["usr_p_admin", "usr_admin_ops"]) and req.role_code not in ["PLATFORM_ADMIN", "PLATFORM_OPERATOR"]:
@@ -542,12 +554,21 @@ def update_user_status(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="系统内置平台管理员账号不允许被修改为租户普通角色",
             )
-        # 更新该用户所有绑定的主角色为目标角色
-        bindings = db.query(PermUserRoleWorkspace).filter_by(user_id=user_id).all()
         for b in bindings:
             b.role_code = req.role_code
-            if req.role_code != "TENANT_DEVELOPER":
+            if req.role_code == "TENANT_DEVELOPER":
+                if req.allowed_modules is not None:
+                    b.allowed_modules = preserve_disabled_platform_modules(
+                        b.allowed_modules or [], req.allowed_modules, db
+                    )
+            else:
                 b.allowed_modules = ["*"]
+    elif req.allowed_modules is not None:
+        for b in bindings:
+            if b.role_code == "TENANT_DEVELOPER":
+                b.allowed_modules = preserve_disabled_platform_modules(
+                    b.allowed_modules or [], req.allowed_modules, db
+                )
 
     if req.new_password:
         # 同步重置 Casdoor 用户密码
@@ -562,11 +583,15 @@ def update_user_status(
 
     db.commit()
     db.refresh(profile)
+    if affected_ws_ids:
+        invalidate_user_perm_cache(get_redis_client(), profile.tenant_id, user_id, affected_ws_ids, db=db)
 
     tenant = db.query(UcTenant).filter_by(tenant_id=profile.tenant_id).first()
     bindings = db.query(PermUserRoleWorkspace).filter_by(user_id=user_id).all()
     roles = list(dict.fromkeys(b.role_code for b in bindings))
     workspaces = list(dict.fromkeys(b.workspace_id for b in bindings))
+    allowed_modules = list(dict.fromkeys(m for b in bindings for m in (b.allowed_modules or [])))
+    primary_role = roles[0] if roles else ("TENANT_ADMIN" if profile.account_type == "MASTER" else "TENANT_VIEWER")
     ws_count = (
         db.query(func.count(func.distinct(PermUserRoleWorkspace.workspace_id)))
         .filter(PermUserRoleWorkspace.user_id == user_id)
@@ -584,8 +609,10 @@ def update_user_status(
             account_type=profile.account_type,
             depth_level=profile.depth_level,
             workspace_count=ws_count,
+            role_code=primary_role,
             roles=roles,
             workspaces=workspaces,
+            allowed_modules=allowed_modules,
             created_at=profile.created_at.strftime("%Y-%m-%d %H:%M:%S") if profile.created_at else "",
         )
     )
@@ -604,55 +631,6 @@ def update_user_status(
             workspaces=workspaces,
             created_at=profile.created_at.strftime("%Y-%m-%d %H:%M:%S") if profile.created_at else "",
         )
-    )
-
-
-@router.get(
-    "/sync/files",
-    response_model=ResponseModel[Dict[str, Any]],
-    summary="查询中台日文件导出状态与归档清单",
-)
-def get_middle_platform_sync_status(
-    ctx: AuthContext = Depends(get_current_context),
-):
-    require_platform_staff(ctx)
-    import os
-    from datetime import datetime
-
-    date_str = datetime.now().strftime("%Y%m%d")
-    out_dir = os.path.join(
-        os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
-        "upload",
-        "user",
-    )
-    user_info_file = os.path.join(out_dir, f"USER_INFO_{date_str}.000")
-    user_attr_file = os.path.join(out_dir, f"USER_ATTR_{date_str}.000")
-
-    info_exists = os.path.exists(user_info_file)
-    attr_exists = os.path.exists(user_attr_file)
-
-    info_count = 0
-    if info_exists:
-        with open(user_info_file, "r", encoding="utf-8") as f:
-            info_count = sum(1 for line in f if line.strip())
-
-    attr_count = 0
-    if attr_exists:
-        with open(user_attr_file, "r", encoding="utf-8") as f:
-            attr_count = sum(1 for line in f if line.strip())
-
-    return ResponseModel(
-        data={
-            "today_date": date_str,
-            "export_directory": out_dir,
-            "user_info_file": os.path.basename(user_info_file),
-            "user_info_ready": info_exists,
-            "user_info_count": info_count,
-            "user_attr_file": os.path.basename(user_attr_file),
-            "user_attr_ready": attr_exists,
-            "user_attr_count": attr_count,
-            "status": "READY" if (info_exists and attr_exists) else "PENDING",
-        }
     )
 
 

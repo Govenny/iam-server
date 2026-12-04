@@ -11,7 +11,9 @@ from app.core.redis_client import get_redis_client
 from app.core.platform_catalog import (
     filter_modules_for_platform,
     invalidate_user_perm_cache,
+    is_platform_disabled,
     list_platforms,
+    preserve_disabled_platform_modules,
 )
 from app.api.deps import AuthContext, get_current_context
 from app.models.user_profile import UcUserProfile
@@ -61,9 +63,12 @@ def _invalidate_workspace_user_cache(
     response_model=ResponseModel[List[SubPlatformItemResp]],
     summary="查询已启用的接入子平台字典（租户授权与门户对齐共用）",
 )
-def get_enabled_platforms(db: Session = Depends(get_db)):
-    """返回所有状态为启用的子平台编码、名称与权限前缀，供授权弹窗与门户同步清单动态读取。"""
-    platforms = list_platforms(db, enabled_only=True)
+def get_enabled_platforms(
+    include_disabled: bool = Query(False, description="为 true 时同时返回已停用平台（供前端识别隐藏停用标签）"),
+    db: Session = Depends(get_db),
+):
+    """返回子平台编码、名称与权限前缀，供授权弹窗与门户同步清单动态读取。"""
+    platforms = list_platforms(db, enabled_only=not include_disabled)
     return ResponseModel(
         data=[
             SubPlatformItemResp(
@@ -331,9 +336,7 @@ def assign_workspace_member(
             detail="企业主账号不可降级为非管理员角色",
         )
 
-    allowed_modules = req.allowed_modules if req.role_code == "TENANT_DEVELOPER" else ["*"]
-
-    # 先清理该用户在此空间的旧角色绑定，保证单空间单主角色清晰一致
+    # 先查询旧绑定，编辑研发白名单时软保留已停用平台的历史授权，避免误擦除
     old_ws_bindings = (
         db.query(PermUserRoleWorkspace)
         .filter_by(
@@ -343,6 +346,12 @@ def assign_workspace_member(
         )
         .all()
     )
+    old_mods = [m for ob in old_ws_bindings for m in (ob.allowed_modules or [])]
+    if req.role_code == "TENANT_DEVELOPER":
+        allowed_modules = preserve_disabled_platform_modules(old_mods, req.allowed_modules, db)
+    else:
+        allowed_modules = ["*"]
+
     for ob in old_ws_bindings:
         db.delete(ob)
     db.flush()
@@ -496,7 +505,7 @@ def get_user_modules_and_roles(
                 tenant_id=ctx.tenant_id,
                 workspace_id=workspace_id,
                 role_code="PLATFORM_ADMIN",
-                allowed_modules=["*"],
+                allowed_modules=[] if is_platform_disabled(platform_code, db=db) else ["*"],
             )
         else:
             raise HTTPException(

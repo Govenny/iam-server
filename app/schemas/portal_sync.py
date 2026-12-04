@@ -11,6 +11,12 @@ class PortalUserSyncReq(BaseModel):
     is_platform_admin: bool = Field(False, description="是否平台超级管理员")
     is_enterprise: bool = Field(False, description="是否企业认证账号")
     company_name: Optional[str] = Field("", description="企业名称")
+    company_code: Optional[str] = Field(None, description="企业唯一编码/ID（用于同企业主子账号归并至同一租户，与 company_id 等价）")
+    company_id: Optional[str] = Field(None, description="企业唯一ID（company_code 兼容别名）")
+    account_type: Optional[str] = Field(None, description="账号主子属性：MASTER(主账号) / SUB(企业子账号)，不传默认 MASTER")
+    master_portal_user_id: Optional[str] = Field(None, description="所属企业主账号在门户的用户ID（子账号可选传，用于预建立/绑定主子树）")
+    role_code: Optional[str] = Field(None, description="初始租户标准角色（可选；主账号默认 TENANT_ADMIN，子账号默认 TENANT_VIEWER）")
+    allowed_modules: Optional[List[str]] = Field(None, description="研发模块准入白名单（role_code=TENANT_DEVELOPER 时生效，不传默认 ['*']）")
 
 
 class PortalUserSyncResp(BaseModel):
@@ -19,6 +25,8 @@ class PortalUserSyncResp(BaseModel):
     tenant_type: str
     default_workspace_id: str
     is_new_user: bool
+    account_type: str = "MASTER"
+    role_code: str = ""
 
 
 class EnterpriseApprovedReq(BaseModel):
@@ -47,9 +55,12 @@ class PortalSubAccountSyncReq(BaseModel):
     email: Optional[str] = Field(None, description="邮箱")
     password: Optional[str] = Field(None, description="初始密码（选填，门户管理密码时可留空）")
     workspace_ids: Optional[List[str]] = Field(None, description="初始授权的工作空间ID列表（不传默认授权企业默认空间）")
-    role_code: str = Field("TENANT_DEVELOPER", description="初始租户标准角色，默认 TENANT_DEVELOPER")
+    role_code: str = Field("TENANT_VIEWER", description="初始租户标准角色，默认 TENANT_VIEWER")
     allowed_modules: Optional[List[str]] = Field(None, description="研发模块准入白名单，不传默认 ['*']")
     status: int = Field(1, description="账号状态: 1-正常, 2-冻结")
+    company_code: Optional[str] = Field(None, description="所属企业唯一编码（主账号未同步时可凭此自动创建企业租户）")
+    company_id: Optional[str] = Field(None, description="所属企业唯一ID（company_code 兼容别名）")
+    company_name: Optional[str] = Field(None, description="所属企业名称（自动创建企业租户时使用）")
 
 
 class PortalSubAccountSyncResp(BaseModel):

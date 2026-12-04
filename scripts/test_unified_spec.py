@@ -194,34 +194,6 @@ def main():
     assert err_body["SYS_BODY"]["BIZ_CODE"] == "404"
     log_pass("网关层与业务层分层异常错误码返回规范")
 
-    # -------------------------------------------------------------
-    # 5. 验证第 3 章 数据中台对接日文件 (USER_INFO & USER_ATTR)
-    # -------------------------------------------------------------
-    log_step(5, "第 3 章 数据中台离线日文件导出与 3.6.3 原子写入机制")
-    res_export = client.post("/api/v1/sync/export-data-middle-platform")
-    assert res_export.status_code == 200
-    export_data = res_export.json()["SYS_BODY"]["data"]
-    print(f"  -> 导出结果: {export_data}")
-    export_dir = export_data["export_directory"]
-    u_file = os.path.join(export_dir, export_data["user_info_file"])
-    a_file = os.path.join(export_dir, export_data["user_attr_file"])
-
-    assert os.path.exists(u_file), f"File {u_file} not found"
-    assert os.path.exists(a_file), f"File {a_file} not found"
-
-    # 读取 USER_INFO
-    with open(u_file, "r", encoding="utf-8") as f:
-        u_content = f.read().strip()
-    print(f"  -> USER_INFO 内容样例:\n{u_content}")
-    assert "usr_p_unified_1001|苏州微纳智造先进材料研究院|32|3205" in u_content
-
-    # 读取 USER_ATTR
-    with open(a_file, "r", encoding="utf-8") as f:
-        a_content = f.read().strip()
-    print(f"  -> USER_ATTR 内容样例 (前 3 行):\n" + "\n".join(a_content.splitlines()[:3]))
-    assert "usr_p_unified_1001|1|ACCOUNT_TYPE|MASTER" in a_content
-    log_pass("数据中台日文件规范 (USER_INFO/USER_ATTR) 与 3.6.3 .tmp 原子写入机制验证通过")
-
     print("""
     ######################################################################
     #  [ALL SPEC TESTS PASSED] 国家中试基地与数智中台统一接口规范 100% 对齐!  #

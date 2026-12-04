@@ -7,7 +7,10 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.casdoor_client import casdoor_client
 from app.core.redis_client import get_redis_client
-from app.core.platform_catalog import invalidate_user_perm_cache
+from app.core.platform_catalog import (
+    invalidate_user_perm_cache,
+    preserve_disabled_platform_modules,
+)
 from app.api.deps import AuthContext, get_current_context
 from app.models.tenant import UcTenant
 from app.models.user_profile import UcUserProfile
@@ -361,12 +364,19 @@ def update_sub_account_permissions(
                 detail=f"工作空间不存在或不属于目标企业: {', '.join(invalid_ws)}",
             )
 
-    # 查询旧绑定用于缓存失效
+    # 查询旧绑定用于缓存失效及软保留已停用平台的历史授权
     old_bindings = (
         db.query(PermUserRoleWorkspace)
         .filter_by(tenant_id=target_tenant_id, user_id=user_id)
         .all()
     )
+    old_mods_by_ws: dict = {}
+    all_old_mods: List[str] = []
+    for ob in old_bindings:
+        for m in (ob.allowed_modules or []):
+            old_mods_by_ws.setdefault(ob.workspace_id, []).append(m)
+            all_old_mods.append(m)
+
     affected_ws_ids = [b.workspace_id for b in old_bindings] + target_ws_ids
 
     # 替换绑定（显式删除并 flush，避免 SQLAlchemy identity map 残留与唯一键冲突）
@@ -375,6 +385,9 @@ def update_sub_account_permissions(
     db.flush()
 
     for b in desired_bindings:
+        if b.role_code == "TENANT_DEVELOPER":
+            prev_mods = old_mods_by_ws.get(b.workspace_id, all_old_mods)
+            b.allowed_modules = preserve_disabled_platform_modules(prev_mods, b.allowed_modules, db)
         db.add(
             PermUserRoleWorkspace(
                 tenant_id=target_tenant_id,

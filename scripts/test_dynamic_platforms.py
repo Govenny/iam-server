@@ -259,7 +259,18 @@ def run_tests():
     assert r_vt.json()["data"]["platform_access_map"]["DATA_LABEL"] is True
     print("[PASS] 3. 新增第 5 个动态子平台 DATA_LABEL 后，准入控制与 platform_access_map 即时生效")
 
-    # 4. Disable DATA_LABEL -> access revoked immediately and omitted from enabled platforms
+    # 4. Global Users API editing TENANT_DEVELOPER allowed_modules + disabled platform preservation
+    r_adm_u = client.put(
+        "/api/v1/admin/users/usr_sub_1/status",
+        headers=H_ADMIN,
+        json={"role_code": "TENANT_DEVELOPER", "allowed_modules": ["platform:data_label:module:*"]},
+    )
+    assert r_adm_u.status_code == 200, r_adm_u.text
+    adm_users = client.get("/api/v1/admin/users?keyword=dev_wang", headers=H_ADMIN).json()["data"]
+    assert adm_users[0]["role_code"] == "TENANT_DEVELOPER"
+    assert "platform:data_label:module:*" in adm_users[0]["allowed_modules"]
+
+    # Disable DATA_LABEL -> legacy modules-and-roles also returns [], include_disabled returns status=0, default excludes
     r_dis = client.put(
         f"/api/v1/admin/platforms/{label_row['id']}",
         headers=H_ADMIN,
@@ -270,14 +281,42 @@ def run_tests():
     assert r_ctx_dis.json()["data"]["has_platform_access"] is False
     assert "DATA_LABEL" not in r_ctx_dis.json()["data"]["platform_access_map"]
 
+    r_legacy_dis = client.get(
+        "/api/v1/perm/user/modules-and-roles?platform_code=DATA_LABEL&workspace_id=ws_ent_1",
+        headers=H_SUB,
+    )
+    assert r_legacy_dis.status_code == 200
+    assert r_legacy_dis.json()["data"]["allowed_modules"] == []
+
+    pub_default = [p["platform_code"] for p in client.get("/api/v1/perm/platforms").json()["data"]]
+    pub_all = {p["platform_code"]: p["status"] for p in client.get("/api/v1/perm/platforms?include_disabled=true").json()["data"]}
+    assert "DATA_LABEL" not in pub_default
+    assert pub_all.get("DATA_LABEL") == 0
+
+    # Edit usr_sub_1 modules while DATA_LABEL is disabled -> DATA_LABEL history preserved and restores on re-enable!
+    r_adm_u2 = client.put(
+        "/api/v1/admin/users/usr_sub_1/status",
+        headers=H_ADMIN,
+        json={"role_code": "TENANT_DEVELOPER", "allowed_modules": ["platform:model_engine:module:*"]},
+    )
+    assert r_adm_u2.status_code == 200
+    assert client.get("/api/v1/sync/user-perm-context?portal_user_id=p_sub_1&target_platform=DATA_LABEL").json()["data"]["has_platform_access"] is False
+
+    client.put(f"/api/v1/admin/platforms/{label_row['id']}", headers=H_ADMIN, json={"status": 1})
+    r_restored = client.get("/api/v1/sync/user-perm-context?portal_user_id=p_sub_1&target_platform=DATA_LABEL").json()["data"]
+    assert r_restored["has_platform_access"] is True
+    assert r_restored["platform_access_map"]["MODEL_ENGINE"] is True
+    assert r_restored["platform_access_map"]["DATA_LABEL"] is True
+
     # Delete DATA_LABEL cleanly
     r_del = client.delete(f"/api/v1/admin/platforms/{label_row['id']}", headers=H_ADMIN)
     assert r_del.status_code == 200 and r_del.json()["data"]["deleted"] is True
 
-    # Check UI route /ui/admin/platforms
+    # Check UI routes and admin user module checklist elements
     r_ui = client.get("/ui/admin/platforms")
     assert r_ui.status_code == 200 and "tab-admin-platforms" in r_ui.text
-    print("[PASS] 4. 停用/删除动态平台与 /ui/admin/platforms 页面校验全部通过")
+    assert "admin-umodal-module-box" in r_ui.text and "admin-umodal-modules-panel" in r_ui.text
+    print("[PASS] 4. 全域用户研发白名单、停用平台软保留及恢复与 UI 校验全部通过")
 
     print("\n>>> [ALL PASS] 动态子平台字典与门户准入控制测试 100% 通过！")
 

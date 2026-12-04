@@ -277,12 +277,10 @@ def run_tests():
     assert logs[0]["ticket_id"] == "tkt_test_audit_001"
     print("[PASS] 5. 跨底座免密 Jump Ticket 审计流水查询成功")
 
-    # 6. 中台日文件同步监控
+    # 6. 已下线的中台日文件归档接口应返回 404
     r_files = client.get("/api/v1/admin/sync/files", headers=h_admin)
-    assert r_files.status_code == 200
-    file_info = r_files.json()["data"]
-    assert "user_info_file" in file_info
-    print("[PASS] 6. 国家中试基地中台离线日文件归档监控状态正常")
+    assert r_files.status_code == 404
+    print("[PASS] 6. 中台离线日文件归档接口已下线 (HTTP 404)")
 
     print("\n>>> [ALL PASS] 第一批平台超管/运营聚合接口验证通过！")
 

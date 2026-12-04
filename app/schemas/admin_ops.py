@@ -96,13 +96,16 @@ class AdminUserItemResp(BaseModel):
     account_type: str
     depth_level: int
     workspace_count: int = 0
+    role_code: str = ""
     roles: List[str]
     workspaces: List[str]
+    allowed_modules: List[str] = Field(default_factory=list)
     created_at: str
 
 
 class AdminUserUpdateReq(BaseModel):
     role_code: Optional[str] = Field(None, description="重设角色编码")
+    allowed_modules: Optional[List[str]] = Field(None, description="研发角色时的子平台准入白名单")
     new_password: Optional[str] = Field(None, description="重置密码（可选，同步至 Casdoor）")
 
 

@@ -166,15 +166,12 @@ def run_e2e_verification():
     assert any(item["user_id"] == tenant_data["user_id"] and item["status"] == "ISSUED" for item in audit_stream), "Issued ticket not found in audit stream!"
     print("  -> Audit stream confirmed: Issued ticket successfully captured in Redis stream.")
 
-    print("\n>>> [TEST 7] Admin Tab 5: Data Middle Platform File Sync & Trigger...")
+    print("\n>>> [TEST 7] Verify removed Data Middle Platform File Sync endpoints return 404...")
     r_export = client.post("/api/v1/sync/export-data-middle-platform", headers=admin_headers)
-    assert r_export.status_code == 200
+    assert r_export.status_code == 404
     r_files = client.get("/api/v1/admin/sync/files", headers=admin_headers)
-    assert r_files.status_code == 200
-    files_data = r_files.json()["data"]
-    assert files_data["user_info_ready"] is True
-    assert files_data["user_attr_ready"] is True
-    print(f"  -> Offline archive verified: {files_data['user_info_file']} ({files_data['user_info_count']} rows).")
+    assert r_files.status_code == 404
+    print("  -> Removed sync archive endpoints correctly return 404.")
 
     print("\n>>> [TEST 8] HTML UI Route & Structure Check...")
     r_ui = client.get("/ui")
@@ -183,9 +180,10 @@ def run_e2e_verification():
     assert "tab-admin-dashboard" in r_ui.text
     assert "tab-admin-tenants" in r_ui.text
     assert "tab-admin-users" in r_ui.text
-    assert "tab-admin-sync" in r_ui.text
     assert "tab-admin-platforms" in r_ui.text
     assert "tab-admin-audit" not in r_ui.text
+    assert "tab-admin-sync" not in r_ui.text
+    assert "中台日文件归档" not in r_ui.text
     assert "今日底座免密跳传人次" not in r_ui.text
     assert "物理隔离工程与 K8s 算力池" not in r_ui.text
     print("  -> /ui page fully verified with all admin console structures.")

@@ -799,13 +799,12 @@
 
   <!-- Main Content -->
   <main class="app-container">
-    <!-- View 1 Toolbar: Admin Console (5 Tabs) -->
+    <!-- View 1 Toolbar: Admin Console (4 Tabs) -->
     <div id="admin-toolbar" class="toolbar-row" style="display: none;">
       <nav class="segmented" role="tablist">
         <button class="seg-btn active" data-tab="dashboard" onclick="switchAdminTab('dashboard', this)">数据看板</button>
         <button class="seg-btn" data-tab="tenants" onclick="switchAdminTab('tenants', this)">租户与企业管理</button>
         <button class="seg-btn" data-tab="users" onclick="switchAdminTab('users', this)">全域用户中心</button>
-        <button class="seg-btn" data-tab="sync" onclick="switchAdminTab('sync', this)">中台日文件归档</button>
         <button class="seg-btn" data-tab="platforms" onclick="switchAdminTab('platforms', this)">接入子平台</button>
       </nav>
     </div>
@@ -1063,7 +1062,7 @@
       <div class="card-header">
         <div>
           <div class="card-title">全域用户中心</div>
-          <div class="card-subtitle">跨企业检索全量主子账号、配置角色及密码重置维护</div>
+          <div class="card-subtitle">跨企业检索全量主子账号与角色权限配置</div>
         </div>
         <div class="action-bar">
           <button class="btn btn-secondary" onclick="loadAdminUsers()">刷新</button>
@@ -1096,47 +1095,6 @@
               <tr><td colspan="7" class="empty-state">加载中...</td></tr>
             </tbody>
           </table>
-        </div>
-      </div>
-    </section>
-
-    <!-- Admin Tab 5: Data Middle Platform File Sync -->
-    <section id="tab-admin-sync" class="card" style="display: none;">
-      <div class="card-header">
-        <div>
-          <div class="card-title">数智中台离线日文件归档监控</div>
-          <div class="card-subtitle">符合《国家工业中试基地与数智中台 统一接口规范》第 3 章离线对账文件归档服务</div>
-        </div>
-        <div class="action-bar">
-          <button class="btn btn-primary" onclick="triggerExportNow()">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-            立即执行今日文件生成与归档
-          </button>
-        </div>
-      </div>
-      <div class="card-body">
-        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 16px;">
-          <div class="stat-card">
-            <div class="stat-label">3.2.1 用户信息-日文件 (USER_INFO)</div>
-            <div id="sync-info-file" class="stat-num" style="font-size: 16px; color: var(--ink-primary); margin: 10px 0;">-</div>
-            <div class="ws-meta">
-              <div class="ws-meta-row"><span class="ws-meta-key">规范文件格式</span><span class="ws-meta-val">USER_INFO_{YYYYMMDD}.000</span></div>
-              <div class="ws-meta-row"><span class="ws-meta-key">数据条数</span><span id="sync-info-count" class="ws-meta-val">- 条</span></div>
-              <div class="ws-meta-row"><span class="ws-meta-key">就绪状态</span><span id="sync-info-status" class="ws-meta-val">-</span></div>
-            </div>
-          </div>
-          <div class="stat-card">
-            <div class="stat-label">3.2.2 用户属性信息-日文件 (USER_ATTR)</div>
-            <div id="sync-attr-file" class="stat-num" style="font-size: 16px; color: var(--ink-primary); margin: 10px 0;">-</div>
-            <div class="ws-meta">
-              <div class="ws-meta-row"><span class="ws-meta-key">规范文件格式</span><span class="ws-meta-val">USER_ATTR_{YYYYMMDD}.000</span></div>
-              <div class="ws-meta-row"><span class="ws-meta-key">属性总行数</span><span id="sync-attr-count" class="ws-meta-val">- 行</span></div>
-              <div class="ws-meta-row"><span class="ws-meta-key">写入机制</span><span class="ws-meta-val">3.6.3 .tmp 原子重命名</span></div>
-            </div>
-          </div>
-        </div>
-        <div style="margin-top: 14px; font-size: 12px; color: var(--ink-tertiary);">
-          归档存储根路径：<code id="sync-dir-path" class="mono-code">-</code>
         </div>
       </div>
     </section>
@@ -1371,7 +1329,7 @@
         <input type="hidden" id="admin-target-uid">
         <div class="form-group">
           <label class="form-label">分配全局角色</label>
-          <select id="admin-umodal-role" class="form-select">
+          <select id="admin-umodal-role" class="form-select" onchange="toggleAdminUserModules()">
             <option value="TENANT_DEVELOPER">研发专家 (TENANT_DEVELOPER)</option>
             <option value="TENANT_ADMIN">企业管理员 (TENANT_ADMIN)</option>
             <option value="TENANT_FINANCE">财务审计 (TENANT_FINANCE)</option>
@@ -1381,9 +1339,9 @@
             <option value="PLATFORM_ADMIN">平台超级管理员 (PLATFORM_ADMIN)</option>
           </select>
         </div>
-        <div class="form-group">
-          <label class="form-label">重置登录密码 (选填，留空则保持原密码)</label>
-          <input id="admin-umodal-pwd" class="form-input" type="password" placeholder="输入新密码同步至 Casdoor">
+        <div id="admin-umodal-module-box" class="form-group" style="display: none;">
+          <label class="form-label">子平台准入白名单 (同步「接入子平台」，可多选)</label>
+          <div id="admin-umodal-modules-panel" class="check-panel"></div>
         </div>
       </div>
       <div class="modal-footer">
@@ -1462,6 +1420,7 @@
       { id: 0, platform_code: 'AGENT', platform_name: 'Agent 工程沙箱', module_prefix: 'platform:agent:', default_scope: 'platform:agent:module:*', description: '智能体编排、工具链与沙箱测试', status: 1 },
       { id: 0, platform_code: 'CAICT_DATA_ENG', platform_name: '信通院数据工程', module_prefix: 'platform:caict_data:', default_scope: 'platform:caict_data:module:*', description: '工业语料治理与可信数据流通', status: 1 },
     ];
+    let disabledPlatformPrefixes = [];
     let MODULE_OPTIONS = [];
     let PLATFORM_LABELS = {};
     let currentAuth = {
@@ -1492,9 +1451,12 @@
     let adminUsersList = [];
 
     function syncPlatformCatalog(list) {
-      if (Array.isArray(list) && list.length) {
-        platformList = list;
-      }
+      const allItems = Array.isArray(list) ? list : platformList;
+      platformList = allItems.filter(p => p.status !== 0);
+      disabledPlatformPrefixes = allItems
+        .filter(p => p.status === 0 && p.module_prefix)
+        .map(p => p.module_prefix);
+
       MODULE_OPTIONS = platformList.map(p => ({
         value: p.default_scope,
         prefix: p.module_prefix,
@@ -1503,8 +1465,13 @@
         description: p.description || '',
       }));
       PLATFORM_LABELS = {};
-      platformList.forEach(p => { PLATFORM_LABELS[p.platform_code] = p.platform_name; });
+      allItems.forEach(p => { PLATFORM_LABELS[p.platform_code] = p.platform_name; });
       renderStaticPlatformSlots();
+    }
+
+    function isDisabledModule(mod) {
+      if (!mod) return false;
+      return disabledPlatformPrefixes.some(pref => String(mod).startsWith(pref));
     }
 
     function moduleMatchesOption(mod, opt) {
@@ -1546,11 +1513,14 @@
 
     async function loadPublicPlatforms() {
       try {
-        const resp = await apiFetch('/perm/platforms');
+        const resp = await apiFetch('/perm/platforms?include_disabled=true');
         if (Array.isArray(resp.data)) {
           syncPlatformCatalog(resp.data);
           if (memberList.length) renderMemberTable();
           if (activeManageWsMembers.length) renderWorkspaceMembersUI();
+          if (typeof adminUserList !== 'undefined' && adminUserList.length && typeof renderAdminUsersTable === 'function') {
+            renderAdminUsersTable();
+          }
         }
       } catch (e) {
         console.warn('Load dynamic platforms failed, using fallback catalog:', e);
@@ -1573,7 +1543,7 @@
         'admin/tenants':   { view: 'admin',  tab: 'tenants',   scope: 'users_group' },
         'admin/users':     { view: 'admin',  tab: 'users',     scope: 'users_group' },
         'admin/audit':     { view: 'admin',  tab: 'dashboard', scope: 'audit_group' },
-        'admin/sync':      { view: 'admin',  tab: 'sync',      scope: 'audit_group' },
+        'admin/sync':      { view: 'admin',  tab: 'dashboard', scope: 'audit_group' },
         'admin/platforms': { view: 'admin',  tab: 'platforms', scope: 'audit_group' }
       };
 
@@ -1581,7 +1551,7 @@
       const requestedView = (urlParams.get('view') || '').toLowerCase();
       const requestedTab = (urlParams.get('tab') || '').toLowerCase();
       const embedParam = (urlParams.get('embed') || '').toLowerCase();
-      const adminTabs = ['dashboard', 'tenants', 'users', 'sync', 'platforms'];
+      const adminTabs = ['dashboard', 'tenants', 'users', 'platforms'];
       const tenantTabs = ['members', 'workspaces'];
 
       let targetView = route ? route.view : (requestedView === 'admin' || requestedView === 'tenant' ? requestedView : '');
@@ -1629,7 +1599,7 @@
       // Admin scoped menus in embed mode: split cleanly into user governance vs audit/dashboard groups
       const groupTabsMap = {
         users_group: ['tenants', 'users'],
-        audit_group: ['dashboard', 'sync', 'platforms']
+        audit_group: ['dashboard', 'platforms']
       };
       const visibleTabs = (routeIntent.isEmbedded && groupTabsMap[routeIntent.scope]) || null;
       document.querySelectorAll('#admin-toolbar .seg-btn').forEach(btn => {
@@ -1739,7 +1709,7 @@
       document.getElementById('tab-workspaces').style.display = 'none';
 
       // Hide all admin tabs
-      ['dashboard', 'tenants', 'users', 'sync', 'platforms'].forEach(t => {
+      ['dashboard', 'tenants', 'users', 'platforms'].forEach(t => {
         const el = document.getElementById(`tab-admin-${t}`);
         if (el) el.style.display = 'none';
       });
@@ -1754,13 +1724,13 @@
     }
 
     function switchAdminTab(tabName, btnElem) {
-      const normalized = tabName === 'audit' ? 'dashboard' : tabName;
+      const normalized = (tabName === 'audit' || tabName === 'sync') ? 'dashboard' : tabName;
       activeAdminTab = normalized;
       const targetBtn = btnElem || findTabButton('admin-toolbar', normalized);
       document.querySelectorAll('#admin-toolbar .seg-btn').forEach(b => b.classList.remove('active'));
       if (targetBtn) targetBtn.classList.add('active');
 
-      ['dashboard', 'tenants', 'users', 'sync', 'platforms'].forEach(t => {
+      ['dashboard', 'tenants', 'users', 'platforms'].forEach(t => {
         const el = document.getElementById(`tab-admin-${t}`);
         if (el) el.style.display = t === normalized ? 'block' : 'none';
       });
@@ -1768,7 +1738,6 @@
       if (normalized === 'dashboard') loadAdminDashboard();
       if (normalized === 'tenants') loadAdminTenants();
       if (normalized === 'users') loadAdminUsers();
-      if (normalized === 'sync') loadAdminSync();
       if (normalized === 'platforms') loadAdminPlatforms();
     }
 
@@ -1841,7 +1810,7 @@
           if (isStaff) {
             actualView = (preferredView === 'tenant') ? 'tenant' : 'admin';
             if (actualView === 'admin') {
-              initialTab = ['dashboard', 'tenants', 'users', 'sync', 'platforms'].includes(routeIntent.targetTab)
+              initialTab = ['dashboard', 'tenants', 'users', 'platforms'].includes(routeIntent.targetTab)
                 ? routeIntent.targetTab
                 : 'dashboard';
             } else {
@@ -1969,7 +1938,7 @@
           ? m.roles.map(r => `<span class="pill pill-outline">${esc(formatRole(r))}</span>`).join('')
           : '<span class="pill pill-muted">无角色</span>';
 
-        const mods = m.allowed_modules || [];
+        const mods = (m.allowed_modules || []).filter(mod => !isDisabledModule(mod));
         const modChips = mods.length
           ? mods.map(mod => `<span class="pill pill-muted">${esc(formatModuleLabel(mod))}</span>`).join('')
           : '<span class="pill pill-muted">未配置</span>';
@@ -2184,7 +2153,8 @@
         const typePill = isMaster
           ? '<span class="pill pill-dark">主账号</span>'
           : '<span class="pill pill-outline">子账号</span>';
-        const modsText = (m.allowed_modules || []).map(formatModuleLabel).join(' / ') || '未配置';
+        const activeMods = (m.allowed_modules || []).filter(mod => !isDisabledModule(mod));
+        const modsText = activeMods.map(formatModuleLabel).join(' / ') || '未配置';
 
         let actions = '';
         if (isMaster) {
@@ -2722,6 +2692,49 @@
     /* ---------- Admin Tab 3: Global Users Management ---------- */
     let adminUserList = [];
 
+    function renderAdminUsersTable() {
+      const tbody = document.getElementById('admin-user-tbody');
+      if (!tbody) return;
+      if (adminUserList.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="7" class="empty-state">未查询到符合条件的用户账号</td></tr>';
+        return;
+      }
+
+      tbody.innerHTML = adminUserList.map(u => {
+        const typePill = u.account_type === 'MASTER'
+          ? '<span class="pill pill-dark">企业主账号</span>'
+          : '<span class="pill pill-gray">企业子账号</span>';
+        const primaryRole = u.role_code || (u.roles && u.roles[0]) || (u.account_type === 'MASTER' ? 'TENANT_ADMIN' : 'TENANT_VIEWER');
+        const activeMods = (u.allowed_modules || []).filter(m => !isDisabledModule(m));
+        const modSubHtml = primaryRole === 'TENANT_DEVELOPER'
+          ? `<div style="font-size: 11px; color: var(--ink-tertiary); margin-top: 3px;">${esc(activeMods.length ? activeMods.map(formatModuleLabel).join(' / ') : '未勾选子平台')}</div>`
+          : '';
+
+        return `
+          <tr>
+            <td>
+              <div style="font-weight: 600; color: var(--ink-pure);">${esc(u.display_name || u.username)}</div>
+              <div class="mono-code" style="margin-top: 3px;">UID: ${esc(u.user_id)}</div>
+            </td>
+            <td>
+              <div style="font-weight: 500; color: var(--ink-primary);">${esc(u.tenant_name || u.tenant_id)}</div>
+              <div style="font-size: 11px; color: var(--ink-tertiary);">${esc(u.tenant_id)}</div>
+            </td>
+            <td>${typePill}</td>
+            <td>
+              <span class="pill pill-outline">${esc(formatRole(primaryRole))}</span>
+              ${modSubHtml}
+            </td>
+            <td><span class="pill pill-gray">${u.workspace_count ?? 0} 空间</span></td>
+            <td style="font-size: 12px; color: var(--ink-tertiary);">${esc((u.created_at || '').slice(0, 19).replace('T', ' '))}</td>
+            <td style="text-align: right;">
+              <button class="btn btn-secondary btn-sm" onclick="openAdminUserModal('${esc(u.user_id)}')">治理维护</button>
+            </td>
+          </tr>
+        `;
+      }).join('');
+    }
+
     async function loadAdminUsers() {
       const tbody = document.getElementById('admin-user-tbody');
       tbody.innerHTML = '<tr><td colspan="7" class="empty-state">正在检索全域账号...</td></tr>';
@@ -2736,40 +2749,16 @@
       try {
         const resp = await apiFetch(`/admin/users?${params.toString()}`);
         adminUserList = resp.data || [];
-
-        if (adminUserList.length === 0) {
-          tbody.innerHTML = '<tr><td colspan="7" class="empty-state">未查询到符合条件的用户账号</td></tr>';
-          return;
-        }
-
-        tbody.innerHTML = adminUserList.map(u => {
-          const typePill = u.account_type === 'MASTER'
-            ? '<span class="pill pill-dark">企业主账号</span>'
-            : '<span class="pill pill-gray">企业子账号</span>';
-
-          return `
-            <tr>
-              <td>
-                <div style="font-weight: 600; color: var(--ink-pure);">${esc(u.display_name || u.username)}</div>
-                <div class="mono-code" style="margin-top: 3px;">UID: ${esc(u.user_id)}</div>
-              </td>
-              <td>
-                <div style="font-weight: 500; color: var(--ink-primary);">${esc(u.tenant_name || u.tenant_id)}</div>
-                <div style="font-size: 11px; color: var(--ink-tertiary);">${esc(u.tenant_id)}</div>
-              </td>
-              <td>${typePill}</td>
-              <td><span class="pill pill-outline">${esc(formatRole(u.role_code))}</span></td>
-              <td><span class="pill pill-gray">${u.workspace_count ?? 0} 空间</span></td>
-              <td style="font-size: 12px; color: var(--ink-tertiary);">${esc((u.created_at || '').slice(0, 19).replace('T', ' '))}</td>
-              <td style="text-align: right;">
-                <button class="btn btn-secondary btn-sm" onclick="openAdminUserModal('${esc(u.user_id)}')">治理维护</button>
-              </td>
-            </tr>
-          `;
-        }).join('');
+        renderAdminUsersTable();
       } catch (e) {
         tbody.innerHTML = `<tr><td colspan="7" class="empty-state" style="color: var(--accent-danger);">加载失败：${esc(e.message)}</td></tr>`;
       }
+    }
+
+    function toggleAdminUserModules() {
+      const roleVal = document.getElementById('admin-umodal-role').value;
+      const box = document.getElementById('admin-umodal-module-box');
+      if (box) box.style.display = roleVal === 'TENANT_DEVELOPER' ? 'block' : 'none';
     }
 
     function openAdminUserModal(userId) {
@@ -2780,8 +2769,23 @@
       document.getElementById('admin-umodal-title').innerText = `用户治理：${u.display_name || u.username}`;
       document.getElementById('admin-umodal-sub').innerText = `UID: ${u.user_id} · 所属企业: ${u.tenant_name || u.tenant_id}`;
 
-      document.getElementById('admin-umodal-role').value = u.role_code || 'TENANT_DEVELOPER';
-      document.getElementById('admin-umodal-pwd').value = '';
+      const currentRole = u.role_code || (u.roles && u.roles[0]) || 'TENANT_DEVELOPER';
+      document.getElementById('admin-umodal-role').value = currentRole;
+
+      const currentMods = u.allowed_modules || [];
+      const panel = document.getElementById('admin-umodal-modules-panel');
+      if (panel) {
+        panel.innerHTML = MODULE_OPTIONS.map(opt => {
+          const checked = currentMods.some(m => moduleMatchesOption(m, opt));
+          return `
+            <label class="check-item">
+              <input type="checkbox" name="admin-umodal-module" value="${esc(opt.value)}" ${checked ? 'checked' : ''}>
+              ${esc(opt.label)}
+            </label>
+          `;
+        }).join('');
+      }
+      toggleAdminUserModules();
 
       openModal('modal-admin-user');
     }
@@ -2791,7 +2795,6 @@
       if (!uid) return;
 
       const roleVal = document.getElementById('admin-umodal-role').value;
-      const pwdVal = document.getElementById('admin-umodal-pwd').value.trim();
 
       if (uid === currentAuth.userId && roleVal !== currentAuth.roleCode && !['PLATFORM_ADMIN', 'PLATFORM_OPERATOR'].includes(roleVal)) {
         if (!confirm('【安全警示】您正在修改当前登录管理员自身的角色为租户角色！\n操作后可能影响您的平台治理特权，确定要继续吗？')) {
@@ -2802,8 +2805,8 @@
       const payload = {
         role_code: roleVal,
       };
-      if (pwdVal) {
-        payload.new_password = pwdVal;
+      if (roleVal === 'TENANT_DEVELOPER') {
+        payload.allowed_modules = Array.from(document.querySelectorAll('input[name="admin-umodal-module"]:checked')).map(cb => cb.value);
       }
 
       try {
@@ -2812,51 +2815,11 @@
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload),
         });
-        showToast('全域用户角色配置已更新' + (pwdVal ? '（密码已同步重置）' : ''));
+        showToast('全域用户角色配置已更新');
         closeModal('modal-admin-user');
         await loadAdminUsers();
       } catch (e) {
         showToast('更新失败：' + e.message);
-      }
-    }
-
-    /* ---------- Admin Tab 5: Data Middle Platform File Sync ---------- */
-    async function loadAdminSync() {
-      try {
-        const resp = await apiFetch('/admin/sync/files');
-        const d = resp.data || {};
-
-        const infoName = typeof d.user_info_file === 'object' ? (d.user_info_file.name || '') : (d.user_info_file || '');
-        const infoCount = typeof d.user_info_file === 'object' ? (d.user_info_file.row_count ?? 0) : (d.user_info_count ?? 0);
-        const infoReady = typeof d.user_info_file === 'object' ? (d.user_info_file.exists ?? false) : (d.user_info_ready ?? false);
-
-        document.getElementById('sync-info-file').innerText = infoName || 'USER_INFO.000';
-        document.getElementById('sync-info-count').innerText = `${infoCount} 条`;
-        document.getElementById('sync-info-status').innerHTML = infoReady
-          ? '<span class="pill pill-success">已就绪归档</span>'
-          : '<span class="pill pill-muted">未就绪</span>';
-
-        const attrName = typeof d.user_attr_file === 'object' ? (d.user_attr_file.name || '') : (d.user_attr_file || '');
-        const attrCount = typeof d.user_attr_file === 'object' ? (d.user_attr_file.row_count ?? 0) : (d.user_attr_count ?? 0);
-
-        document.getElementById('sync-attr-file').innerText = attrName || 'USER_ATTR.000';
-        document.getElementById('sync-attr-count').innerText = `${attrCount} 行`;
-
-        document.getElementById('sync-dir-path').innerText = d.export_directory || d.storage_dir || '-';
-      } catch (e) {
-        showToast('获取中台归档状态失败：' + e.message);
-      }
-    }
-
-    async function triggerExportNow() {
-      showToast('正在执行中台日文件全量归档...');
-      try {
-        const resp = await apiFetch('/sync/export-data-middle-platform', { method: 'POST' });
-        const d = resp.data || {};
-        showToast(`归档就绪：生成 ${d.user_info_count || 0} 个用户信息，${d.user_attr_count || 0} 个属性`);
-        await loadAdminSync();
-      } catch (e) {
-        showToast('执行归档失败：' + e.message);
       }
     }
 
