@@ -38,13 +38,17 @@ sequenceDiagram
 
 | 接口名称 | HTTP Method | 接口路由 | 鉴权方式 | 详细功能说明 |
 | :--- | :---: | :--- | :--- | :--- |
-| **门户用户静默同步** | `POST` | `/api/v1/sync/user` | 中台 TOKEN / 免密 | 门户注册/登录时双写建档，具有天然幂等性 |
-| **企业认证通过回调** | `POST` | `/api/v1/sync/enterprise-approved`| 中台 TOKEN / 免密 | 门户审核通过企业实名后升级租户与解锁子账号 |
-| **子账号审核通过同步** | `POST` | `/api/v1/sync/sub-account` | 中台 TOKEN / 免密 | 门户子账号申请通过后同步至权限中心与 Casdoor（幂等） |
-| **门户核销聚合查权** | `GET` / `POST` | `/api/v1/sync/user-perm-context` | 中台 TOKEN / 内网 | 门户沿用自身 Ticket 核销时，实时拉取角色、空间清单及模块白名单 |
-| **iframe 免密换票** | `GET` | `/api/v1/sso/exchange-iframe-session`| Portal Token | 供嵌入页面加载时置换内部 JWT 会话凭据 |
+| **门户用户静默同步** | `POST` | `/api/v1/sync/user` | `X-Internal-Secret`（可开关） | 门户注册/登录时双写建档，具有天然幂等性 |
+| **企业认证通过回调** | `POST` | `/api/v1/sync/enterprise-approved`| `X-Internal-Secret`（可开关） | 门户审核通过企业实名后升级租户与解锁子账号 |
+| **子账号审核通过同步** | `POST` | `/api/v1/sync/sub-account` | `X-Internal-Secret`（可开关） | 门户子账号申请通过后同步至权限中心与 Casdoor（幂等） |
+| **门户核销聚合查权** | `GET` / `POST` | `/api/v1/sync/user-perm-context` | `X-Internal-Secret`（可开关） | 门户沿用自身 Ticket 核销时，实时拉取角色、空间清单及模块白名单 |
+| **iframe 免密换票** | `GET` | `/api/v1/sso/exchange-iframe-session`| Portal Token / SessionId | 供嵌入页面加载时置换内部 JWT 会话凭据 |
 | **子账号登录兜底 (已废弃)** | `POST` | `/api/v1/sso/sub-login` | 账号密码 | [已废弃] 子账号已统一在门户侧申请建档与登录鉴权，无需透传验密 |
 | **OIDC 凭证换取/刷新**| `POST` | `/api/v1/sso/oauth/token` | Basic / Client Secret | 标准 OAuth 2.0 授权码换 Token 与 Refresh Token |
+
+> **门户同步/查权接口鉴权说明（`/api/v1/sync/*`）**：
+> - 请求头传 `X-Internal-Secret: <PORTAL_SYNC_API_SECRET>`（兼容 `Authorization: Bearer <secret>`）；
+> - 通过 `.env` 中 `PORTAL_SYNC_AUTH_ENABLED` 控制：`false` 时不传放行、传错返回 `401`（便于测试过渡）；`true` 时强制必传，缺失或错误均返回 `401`。
 
 ---
 
@@ -380,6 +384,8 @@ sequenceDiagram
 专用于“沿用门户已有 Ticket（方案 4）”的场景：子平台回调门户核销 Ticket 时，门户在内部调用本接口传入 `portal_user_id`（可选传 `workspace_id` 与 `target_platform`），一次性获取租户、主子账号溯源、全部授权工作空间及对应角色/模块白名单，合并到门户原有核销响应体中一并返回给子平台。
 
 #### 请求参数（GET Query 或 POST Body）
+- **Headers**: `X-Internal-Secret: <PORTAL_SYNC_API_SECRET>`（`PORTAL_SYNC_AUTH_ENABLED=true` 时必填，兼容 `Authorization: Bearer <secret>`）
+
 | 参数名 | 类型 | 必填 | 说明 |
 | :--- | :--- | :---: | :--- |
 | `portal_user_id` | `string` | 条件必选 | 门户系统用户 ID（与 `user_id` 二选一） |

@@ -29,6 +29,11 @@ class Settings(BaseSettings):
     GATEWAY_HMAC_SECRET: str = "shuzidizuo_gw_secret_2026"
     INTERNAL_JWT_SECRET: str = "shuzidizuo_iam_jwt_secret_2026"
 
+    # 门户后端同步/查权接口 (/api/v1/sync/*) 共享密钥鉴权开关
+    # False: 不强制传(传了会校验、传错返回401拒绝); True: 强制必传
+    PORTAL_SYNC_AUTH_ENABLED: bool = False
+    PORTAL_SYNC_API_SECRET: str = "ks_iam_portal_sync_2026"
+
     # 国家中试基地统一接口规范鉴权凭证
     PILOT_APP_ID: str = "APP_SZ_PILOT_001"
     PILOT_APP_SECRET: str = "B2732427"

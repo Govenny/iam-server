@@ -54,6 +54,9 @@ services:
       JUMP_TICKET_AES_KEY: "${JUMP_TICKET_AES_KEY:-0123456789abcdef0123456789abcdef}"
       GATEWAY_HMAC_SECRET: "${GATEWAY_HMAC_SECRET:-shuzidizuo_gw_secret_2026}"
       INTERNAL_JWT_SECRET: "${INTERNAL_JWT_SECRET:-shuzidizuo_iam_jwt_secret_2026}"
+      # 门户后端同步/查权接口共享密钥鉴权开关
+      PORTAL_SYNC_AUTH_ENABLED: "${PORTAL_SYNC_AUTH_ENABLED:-false}"
+      PORTAL_SYNC_API_SECRET: "${PORTAL_SYNC_API_SECRET:-ks_iam_portal_sync_2026}"
     volumes:
       - ./sql:/app/sql
       - ./web_dist:/app/web_dist

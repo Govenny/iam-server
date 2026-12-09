@@ -1,11 +1,12 @@
 import hashlib
+import hmac
 import logging
 import json
 import re
 import uuid
 import httpx
 from typing import Optional, Dict, Any, List, Tuple
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -49,6 +50,52 @@ VALID_SUB_SYNC_ROLES = {
 logger = logging.getLogger("iam-service.portal_sync")
 
 router = APIRouter(tags=["门户同步与SSO"])
+
+
+def verify_portal_sync_auth(
+    x_internal_secret: Optional[str] = Header(None, alias="X-Internal-Secret"),
+    authorization: Optional[str] = Header(None, alias="Authorization"),
+) -> None:
+    """
+    门户后端同步与查权接口 (/api/v1/sync/*) 共享密钥鉴权：
+    - 优先读取请求头 X-Internal-Secret，兼容 Authorization: Bearer <secret>
+    - PORTAL_SYNC_AUTH_ENABLED=true: 必须传入且与 PORTAL_SYNC_API_SECRET 匹配
+    - PORTAL_SYNC_AUTH_ENABLED=false: 不传放行；若传入了密钥则必须匹配，传错返回 401
+    """
+    provided = ""
+    if x_internal_secret is not None:
+        provided = x_internal_secret.strip()
+    elif authorization is not None:
+        auth_val = authorization.strip()
+        if auth_val.lower().startswith("bearer "):
+            provided = auth_val[7:].strip()
+        elif auth_val:
+            provided = auth_val
+
+    expected = (settings.PORTAL_SYNC_API_SECRET or "").strip()
+
+    if settings.PORTAL_SYNC_AUTH_ENABLED:
+        if not expected:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="服务端已开启门户鉴权但未配置 PORTAL_SYNC_API_SECRET",
+            )
+        if not provided:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="缺少门户内部鉴权密钥，请在请求头传入 X-Internal-Secret",
+            )
+        if not hmac.compare_digest(provided, expected):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="门户内部鉴权密钥无效",
+            )
+    else:
+        if provided and (not expected or not hmac.compare_digest(provided, expected)):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="门户内部鉴权密钥无效",
+            )
 
 
 def _normalize_company_slug(company_code: str) -> str:
@@ -571,6 +618,7 @@ def sync_user_internal(db: Session, req: PortalUserSyncReq) -> PortalUserSyncRes
     "/sync/user",
     response_model=ResponseModel[PortalUserSyncResp],
     summary="门户注册/登录静默双写同步（幂等）",
+    dependencies=[Depends(verify_portal_sync_auth)],
 )
 def sync_user(req: PortalUserSyncReq, db: Session = Depends(get_db)):
     """
@@ -585,6 +633,7 @@ def sync_user(req: PortalUserSyncReq, db: Session = Depends(get_db)):
     "/sync/enterprise-approved",
     response_model=ResponseModel[EnterpriseApprovedResp],
     summary="门户后台企业认证通过回调",
+    dependencies=[Depends(verify_portal_sync_auth)],
 )
 def enterprise_approved(req: EnterpriseApprovedReq, db: Session = Depends(get_db)):
     """
@@ -639,6 +688,7 @@ def enterprise_approved(req: EnterpriseApprovedReq, db: Session = Depends(get_db
     "/sync/sub-account",
     response_model=ResponseModel[PortalSubAccountSyncResp],
     summary="门户子账号申请审核通过同步（幂等）",
+    dependencies=[Depends(verify_portal_sync_auth)],
 )
 def sync_sub_account(req: PortalSubAccountSyncReq, db: Session = Depends(get_db)):
     """
@@ -1153,6 +1203,7 @@ def exchange_iframe_session(
     "/sync/pull-from-portal",
     response_model=ResponseModel[Dict[str, Any]],
     summary="从门户全量拉取用户与企业目录并同步入库",
+    dependencies=[Depends(verify_portal_sync_auth)],
 )
 def pull_directory_from_portal(
     client_id: Optional[str] = Query(None, description="可选覆盖 clientId"),
@@ -1552,6 +1603,7 @@ def _build_portal_perm_context(
     "/sync/user-perm-context",
     response_model=ResponseModel[PortalUserPermContextResp],
     summary="门户核销聚合查询用户全量权限上下文 (GET)",
+    dependencies=[Depends(verify_portal_sync_auth)],
 )
 def get_user_perm_context(
     portal_user_id: Optional[str] = Query(None, description="门户系统用户ID（与 user_id 二选一）"),
@@ -1573,6 +1625,7 @@ def get_user_perm_context(
     "/sync/user-perm-context",
     response_model=ResponseModel[PortalUserPermContextResp],
     summary="门户核销聚合查询用户全量权限上下文 (POST / 兼容中台报文)",
+    dependencies=[Depends(verify_portal_sync_auth)],
 )
 def post_user_perm_context(
     req: PortalUserPermContextReq,
