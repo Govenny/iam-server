@@ -381,7 +381,7 @@ sequenceDiagram
 ### 3.6 门户核销聚合查询用户权限上下文 (`GET / POST /api/v1/sync/user-perm-context`)
 
 #### 业务说明
-专用于“沿用门户已有 Ticket（方案 4）”的场景：子平台回调门户核销 Ticket 时，门户在内部调用本接口传入 `portal_user_id`（可选传 `workspace_id` 与 `target_platform`），一次性获取租户、主子账号溯源、全部授权工作空间及对应角色/模块白名单，合并到门户原有核销响应体中一并返回给子平台。
+专用于“沿用门户已有 Ticket（方案 4）”的场景：子平台回调门户核销 Ticket 时，门户在内部调用本接口传入 `portal_user_id`（可选传 `workspace_id` 与 `target_platform`），仅返回租户实名、主子账号溯源、**当前激活工作空间**（`active_workspace_id` / `active_workspace_name`）、**单值标准角色**（`role_code`）、模块白名单、`platform_access_map` 及 `perm_token`，合并到门户原有核销响应体中一并返回给子平台（已去除嵌套空间列表与网关头等冗余字段）。
 
 #### 请求参数（GET Query 或 POST Body）
 - **Headers**: `X-Internal-Secret: <PORTAL_SYNC_API_SECRET>`（`PORTAL_SYNC_AUTH_ENABLED=true` 时必填，兼容 `Authorization: Bearer <secret>`）

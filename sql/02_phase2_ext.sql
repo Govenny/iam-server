@@ -63,3 +63,40 @@ CREATE TABLE IF NOT EXISTS `perm_sub_platform` (
   UNIQUE KEY `uk_platform_code` (`platform_code`),
   KEY `idx_status_sort` (`status`,`sort_order`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin COMMENT='动态接入子平台字典表';
+
+-- 9. 企业实名与可信流通资质扩展表（1:1 关联 uc_tenant）
+CREATE TABLE IF NOT EXISTS `uc_tenant_enterprise_ext` (
+  `id` bigint unsigned NOT NULL AUTO_INCREMENT COMMENT '自增物理主键',
+  `tenant_id` varchar(64) NOT NULL COMMENT '关联 uc_tenant.tenant_id',
+  `company_code` varchar(64) DEFAULT NULL COMMENT '门户企业编码（与统一社会信用代码严格区分）',
+  `subject_type` varchar(32) DEFAULT NULL COMMENT '申报主体类型，如 法人',
+  `institution_type` varchar(64) DEFAULT NULL COMMENT '机构类型：政府/事业单位/机关单位/企业/律所等',
+  `organization_name` varchar(255) NOT NULL COMMENT '单位名称',
+  `unified_code` varchar(64) NOT NULL COMMENT '统一社会信用代码（完整原值）',
+  `registered_address` varchar(512) DEFAULT NULL COMMENT '注册地址',
+  `business_address` varchar(512) DEFAULT NULL COMMENT '经营地址',
+  `fixed_telephone_or_fax` varchar(64) DEFAULT NULL COMMENT '固定电话或传真',
+  `industry` int DEFAULT NULL COMMENT '所属行业整数编码',
+  `business_scope` text DEFAULT NULL COMMENT '经营范围',
+  `business_term_start` varchar(32) DEFAULT NULL COMMENT '经营期限开始',
+  `business_term_end` varchar(32) DEFAULT NULL COMMENT '经营期限结束',
+  `is_permanent` tinyint(1) DEFAULT NULL COMMENT '经营期限是否长期: 1-是/长期, 0-否',
+  `registered_time` varchar(32) DEFAULT NULL COMMENT '注册时间',
+  `registered_capital` varchar(64) DEFAULT NULL COMMENT '注册资本',
+  `institution_description` text DEFAULT NULL COMMENT '机构简介',
+  `corporation_name` varchar(64) DEFAULT NULL COMMENT '法人姓名',
+  `corporation_id_type` varchar(16) DEFAULT NULL COMMENT '法人证件类型: 0-居民身份证, 1-港澳台证件, 2-护照',
+  `corporation_id_number` varchar(128) DEFAULT NULL COMMENT '法人证件号',
+  `is_authorization` tinyint(1) DEFAULT NULL COMMENT '是否授权管理账号: 1-是, 0-否',
+  `phone` varchar(64) DEFAULT NULL COMMENT '企业联系手机号（可与个人账号手机号不同）',
+  `email` varchar(128) DEFAULT NULL COMMENT '企业联系邮箱（可与个人账号邮箱不同）',
+  `business_license` longtext DEFAULT NULL COMMENT '营业执照文件ID或Base64编码',
+  `id_photo` longtext DEFAULT NULL COMMENT '证件照文件ID或Base64编码',
+  `created_at` datetime(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  `updated_at` datetime(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+  `is_deleted` tinyint(1) NOT NULL DEFAULT '0',
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_tenant_id` (`tenant_id`),
+  KEY `idx_company_code` (`company_code`),
+  KEY `idx_unified_code` (`unified_code`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin COMMENT='企业实名与可信流通资质扩展表';

@@ -13,13 +13,14 @@ from app.core.config import settings
 from app.core.database import get_db
 from app.core.casdoor_client import casdoor_client
 from app.core.portal_client import portal_client
-from app.core.security import create_internal_jwt, generate_gateway_headers
+from app.core.security import create_internal_jwt
 from app.core.platform_catalog import (
     evaluate_platform_access,
     filter_modules_for_platform,
     list_platforms,
 )
 from app.models.tenant import UcTenant
+from app.models.tenant_enterprise_ext import UcTenantEnterpriseExt
 from app.models.user_profile import UcUserProfile
 from app.models.workspace import PermTenantWorkspace
 from app.models.role_binding import PermUserRoleWorkspace
@@ -36,7 +37,6 @@ from app.schemas.portal_sync import (
     QueryUserInfoReq,
     QueryUserInfoResp,
     PortalUserPermContextReq,
-    AuthorizedWorkspacePermItem,
     PortalUserPermContextResp,
 )
 
@@ -629,16 +629,42 @@ def sync_user(req: PortalUserSyncReq, db: Session = Depends(get_db)):
     return ResponseModel(data=resp)
 
 
+_EXT_OPTIONAL_FIELDS = (
+    ("company_code", "company_code"),
+    ("subject_type", "subject_type"),
+    ("institution_type", "institution_type"),
+    ("registered_address", "registered_address"),
+    ("business_address", "business_address"),
+    ("fixed_telephone_or_fax", "fixed_telephone_or_fax"),
+    ("industry", "industry"),
+    ("business_scope", "business_scope"),
+    ("business_term_start", "business_term_start"),
+    ("business_term_end", "business_term_end"),
+    ("registered_time", "registered_time"),
+    ("registered_capital", "registered_capital"),
+    ("institution_description", "institution_description"),
+    ("corporation_name", "legal_person_name"),
+    ("corporation_id_type", "corporation_id_type"),
+    ("corporation_id_number", "corporation_id_number"),
+    ("phone", "phone"),
+    ("email", "email"),
+    ("business_license", "business_license"),
+    ("id_photo", "id_photo"),
+)
+
+
 @router.post(
     "/sync/enterprise-approved",
     response_model=ResponseModel[EnterpriseApprovedResp],
-    summary="门户后台企业认证通过回调",
+    summary="门户后台企业认证通过回调（兼容可信流通企业字段）",
     dependencies=[Depends(verify_portal_sync_auth)],
 )
 def enterprise_approved(req: EnterpriseApprovedReq, db: Session = Depends(get_db)):
     """
-    门户企业认证审核通过后的回调接口。
-    将对应租户升级为 ENTERPRISE 租户（cert_level=2, cert_status=2），解锁子账号创建功能。
+    门户企业认证审核通过后的回调接口（仅同步企业资质信息，角色与用户信息解耦）。
+    1. 将对应租户升级为 ENTERPRISE 租户（cert_level=2, cert_status=2），解锁子账号创建功能；
+    2. 严格区分 unifiedCode 与 companyCode；
+    3. 将企业实名与可信流通企业字段增量 UPSERT 至 uc_tenant_enterprise_ext（仅落库不外发）。
     """
     profile = (
         db.query(UcUserProfile)
@@ -654,23 +680,50 @@ def enterprise_approved(req: EnterpriseApprovedReq, db: Session = Depends(get_db
             detail=f"门户用户 {req.portal_user_id} 尚未同步建档，请先调用 /sync/user",
         )
 
-    tenant = db.query(UcTenant).filter_by(tenant_id=profile.tenant_id).first()
+    tenant = db.query(UcTenant).filter_by(tenant_id=profile.tenant_id, is_deleted=0).first()
     if not tenant:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"用户对应的租户 {profile.tenant_id} 不存在",
         )
 
-    # 升级企业状态
+    # 1. 升级主表企业状态（主表 credit_code 为 VARCHAR(18)，完整原值保存在扩展表 unified_code）
     tenant.tenant_type = "ENTERPRISE"
     tenant.cert_level = 2
     tenant.cert_status = 2
-    tenant.tenant_name = req.company_name
-    tenant.credit_code = req.credit_code
-    tenant.legal_person_name = req.legal_person_name
+    tenant.tenant_name = req.company_name[:255]
+    tenant.credit_code = req.credit_code[:18]
+    if req.legal_person_name:
+        tenant.legal_person_name = req.legal_person_name[:64]
+
+    # 2. 增量 UPSERT 扩展表 uc_tenant_enterprise_ext（避免后续精简回调覆盖已有扩展资料与附件）
+    ext = db.query(UcTenantEnterpriseExt).filter_by(tenant_id=tenant.tenant_id).first()
+    if not ext:
+        ext = UcTenantEnterpriseExt(
+            tenant_id=tenant.tenant_id,
+            organization_name=req.company_name[:255],
+            unified_code=req.credit_code[:64],
+            is_deleted=0,
+        )
+        db.add(ext)
+    else:
+        ext.organization_name = req.company_name[:255]
+        ext.unified_code = req.credit_code[:64]
+        ext.is_deleted = 0
+
+    for col_name, req_attr in _EXT_OPTIONAL_FIELDS:
+        val = getattr(req, req_attr)
+        if val is not None:
+            setattr(ext, col_name, val)
+    if req.is_permanent is not None:
+        ext.is_permanent = 1 if req.is_permanent else 0
+    if req.is_authorization is not None:
+        ext.is_authorization = 1 if req.is_authorization else 0
 
     db.commit()
     db.refresh(tenant)
+    db.refresh(ext)
+
     logger.info(f"Tenant {tenant.tenant_id} upgraded to ENTERPRISE: {tenant.tenant_name}")
 
     return ResponseModel(
@@ -680,6 +733,8 @@ def enterprise_approved(req: EnterpriseApprovedReq, db: Session = Depends(get_db
             tenant_name=tenant.tenant_name,
             cert_level=tenant.cert_level,
             cert_status=tenant.cert_status,
+            credit_code=ext.unified_code,
+            has_enterprise_ext=True,
         )
     )
 
@@ -1472,8 +1527,7 @@ def _build_portal_perm_context(
             is_platform_staff = True
 
     all_platforms = list_platforms(db, enabled_only=False)
-    raw_mods_map: Dict[str, List[str]] = {}
-    authorized_list: List[AuthorizedWorkspacePermItem] = []
+    authorized_items: List[Dict[str, Any]] = []
     for w in workspaces:
         w_bindings = binding_map.get(w.workspace_id, [])
         if not w_bindings and not is_platform_staff:
@@ -1487,60 +1541,51 @@ def _build_portal_perm_context(
             mods_raw = ["*"]
             mods = ["*"]
 
-        raw_mods_map[w.workspace_id] = mods_raw
-        authorized_list.append(
-            AuthorizedWorkspacePermItem(
-                workspace_id=w.workspace_id,
-                workspace_name=w.workspace_name,
-                is_default=bool(w.is_default),
-                k8s_namespace=w.k8s_namespace or "",
-                role_code=role,
-                allowed_modules=mods,
-            )
-        )
+        authorized_items.append({
+            "workspace_id": w.workspace_id,
+            "workspace_name": w.workspace_name,
+            "is_default": bool(w.is_default),
+            "role_code": role,
+            "allowed_modules": mods,
+            "raw_modules": mods_raw,
+        })
 
     # 选定当前激活空间
-    active_item: Optional[AuthorizedWorkspacePermItem] = None
+    active_item: Optional[Dict[str, Any]] = None
     if workspace_id:
-        active_item = next((item for item in authorized_list if item.workspace_id == workspace_id), None)
+        active_item = next((item for item in authorized_items if item["workspace_id"] == workspace_id), None)
         if not active_item:
             if is_platform_staff and workspace_id in ws_map:
                 w_obj = ws_map[workspace_id]
-                raw_mods_map[w_obj.workspace_id] = ["*"]
-                active_item = AuthorizedWorkspacePermItem(
-                    workspace_id=w_obj.workspace_id,
-                    workspace_name=w_obj.workspace_name,
-                    is_default=bool(w_obj.is_default),
-                    k8s_namespace=w_obj.k8s_namespace or "",
-                    role_code="PLATFORM_ADMIN",
-                    allowed_modules=["*"],
-                )
+                active_item = {
+                    "workspace_id": w_obj.workspace_id,
+                    "workspace_name": w_obj.workspace_name,
+                    "is_default": bool(w_obj.is_default),
+                    "role_code": "PLATFORM_ADMIN",
+                    "allowed_modules": ["*"],
+                    "raw_modules": ["*"],
+                }
             else:
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail=f"用户无权访问工作空间 {workspace_id}",
                 )
     else:
-        active_item = next((item for item in authorized_list if item.is_default), None)
-        if not active_item and authorized_list:
-            active_item = authorized_list[0]
+        active_item = next((item for item in authorized_items if item["is_default"]), None)
+        if not active_item and authorized_items:
+            active_item = authorized_items[0]
 
     if active_item:
-        active_ws_id = active_item.workspace_id
-        active_ws_name = active_item.workspace_name
-        k8s_ns = active_item.k8s_namespace
-        primary_role = active_item.role_code
-        active_mods = active_item.allowed_modules
-        raw_active_mods = raw_mods_map.get(active_ws_id, active_mods)
-        w_bindings = binding_map.get(active_ws_id, [])
-        roles = list(dict.fromkeys(b.role_code for b in w_bindings)) if w_bindings else [primary_role]
+        active_ws_id = active_item["workspace_id"]
+        active_ws_name = active_item["workspace_name"]
+        primary_role = active_item["role_code"]
+        active_mods = active_item["allowed_modules"]
+        raw_active_mods = active_item["raw_modules"]
     else:
         # 兜底（无任何空间绑定时）
         active_ws_id = ""
         active_ws_name = ""
-        k8s_ns = ""
         primary_role = "PLATFORM_ADMIN" if is_platform_staff else ("TENANT_ADMIN" if profile.account_type == "MASTER" else "TENANT_VIEWER")
-        roles = [primary_role]
         active_mods = ["*"] if is_platform_staff or profile.account_type == "MASTER" else []
         raw_active_mods = active_mods
 
@@ -1550,17 +1595,7 @@ def _build_portal_perm_context(
         target_platform=target_platform,
     )
 
-    gw_headers = generate_gateway_headers(
-        tenant_id=profile.tenant_id,
-        user_id=profile.user_id,
-        master_user_id=master_user_id,
-        workspace_id=active_ws_id,
-        role_code=primary_role,
-        shadow_account="",
-    )
-
     perm_token = ""
-    perm_expires = 86400
     if include_perm_token:
         perm_token = create_internal_jwt(
             {
@@ -1571,12 +1606,11 @@ def _build_portal_perm_context(
                 "workspace_id": active_ws_id,
                 "role_code": primary_role,
             },
-            expires_in=perm_expires,
+            expires_in=86400,
         )
 
     return PortalUserPermContextResp(
         user_id=profile.user_id,
-        portal_user_id=profile.portal_user_id,
         username=profile.casdoor_user_id,
         master_user_id=master_user_id,
         account_type=profile.account_type,
@@ -1586,16 +1620,11 @@ def _build_portal_perm_context(
         cert_level=cert_level,
         active_workspace_id=active_ws_id,
         active_workspace_name=active_ws_name,
-        k8s_namespace=k8s_ns,
         role_code=primary_role,
-        roles=roles,
         allowed_modules=active_mods,
         has_platform_access=has_access,
         platform_access_map=platform_access_map,
-        authorized_workspaces=authorized_list,
-        gateway_headers=gw_headers,
         perm_token=perm_token,
-        perm_token_expires_in=perm_expires,
     )
 
 

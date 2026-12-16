@@ -373,7 +373,7 @@ def verify_perm_token(
         data=PermTokenVerifyResp(
             valid=True,
             caller_platform=eff_platform,
-            **ctx_data.model_dump(exclude={"perm_token", "perm_token_expires_in"}),
+            **ctx_data.model_dump(exclude={"perm_token"}),
         ),
         api_name="verifyPermToken",
     )

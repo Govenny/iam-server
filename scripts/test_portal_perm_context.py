@@ -112,19 +112,27 @@ def setup_data():
 setup_data()
 
 def run_tests():
-    # 1. GET without workspace_id & target_platform -> returns default workspace + all authorized workspaces + full modules
+    # 1. GET without workspace_id & target_platform -> returns active default workspace + slim fields
     r1 = client.get("/api/v1/sync/user-perm-context?portal_user_id=p_sub_01")
     assert r1.status_code == 200, r1.text
     d1 = r1.json()["data"]
     assert d1["user_id"] == "usr_sub_p_sub_01"
     assert d1["master_user_id"] == "usr_p_9001"
     assert d1["active_workspace_id"] == "ws_default_p_9001"
+    assert d1["active_workspace_name"] == "默认工作空间"
     assert d1["role_code"] == "TENANT_DEVELOPER"
     assert d1["has_platform_access"] is True
     assert len(d1["allowed_modules"]) == 2
-    assert len(d1["authorized_workspaces"]) == 2
-    assert d1["gateway_headers"]["X-Portal-Master-Uid"] == "usr_p_9001"
-    print("[PASS] 1. GET 默认空间及全量模块上下文聚合查询通过")
+    for removed_key in (
+        "authorized_workspaces",
+        "roles",
+        "gateway_headers",
+        "k8s_namespace",
+        "perm_token_expires_in",
+        "portal_user_id",
+    ):
+        assert removed_key not in d1, f"Unexpected redundant field {removed_key} in user-perm-context"
+    print("[PASS] 1. GET 默认空间及精简平铺权限上下文查询通过")
 
     # 2. GET with target_platform=MODEL_ENGINE -> filters allowed_modules to model_engine only
     r2 = client.get("/api/v1/sync/user-perm-context?portal_user_id=p_sub_01&target_platform=MODEL_ENGINE")
@@ -150,9 +158,9 @@ def run_tests():
     assert r4.status_code == 200, r4.text
     d4 = r4.json()["data"]
     assert d4["active_workspace_id"] == "ws_prj_vision"
+    assert d4["active_workspace_name"] == "视觉大模型项目空间"
     assert d4["role_code"] == "TENANT_VIEWER"
-    assert d4["k8s_namespace"] == "ns-prj-vision"
-    print("[PASS] 4. POST 指定工作空间切换角色及命名空间返回成功")
+    print("[PASS] 4. POST 指定工作空间切换角色及空间名称返回成功")
 
     # 5. Unauthorized workspace_id -> 403
     r5 = client.get("/api/v1/sync/user-perm-context?portal_user_id=p_sub_01&workspace_id=ws_other_secret")
@@ -161,7 +169,7 @@ def run_tests():
 
     # 6. perm_token emitted and verifiable via POST /api/v1/auth/verify-token (JSON body + target_platform)
     perm_token = d1.get("perm_token")
-    assert perm_token and d1.get("perm_token_expires_in") == 86400
+    assert perm_token
     r6 = client.post(
         "/api/v1/auth/verify-token",
         json={"perm_token": perm_token, "target_platform": "MODEL_ENGINE"},
@@ -174,7 +182,15 @@ def run_tests():
     assert d6["active_workspace_id"] == "ws_default_p_9001"
     assert d6["has_platform_access"] is True
     assert d6["allowed_modules"] == ["platform:model_engine:module:*"]
-    print("[PASS] 6. user-perm-context 签发 perm_token 且 POST /auth/verify-token 核验通过")
+    for removed_key in (
+        "authorized_workspaces",
+        "roles",
+        "gateway_headers",
+        "k8s_namespace",
+        "portal_user_id",
+    ):
+        assert removed_key not in d6, f"Unexpected redundant field {removed_key} in verify-token"
+    print("[PASS] 6. user-perm-context 签发 perm_token 且 POST /auth/verify-token 精简核验通过")
 
     # 7. Bearer header mode + unauthorized target_platform + enforce_access=True -> 403
     r7 = client.post(

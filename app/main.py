@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 from typing import Optional, Dict, Any
 
 from fastapi import FastAPI, Request, status
+from fastapi.encoders import jsonable_encoder
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.exceptions import RequestValidationError
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -189,6 +190,7 @@ async def http_exception_handler(request: Request, exc: StarletteHTTPException):
 async def validation_exception_handler(request: Request, exc: RequestValidationError):
     app_id = getattr(request.state, "app_id", "APP_SZ_PILOT_001")
     trans_id = getattr(request.state, "trans_id", None) or generate_trans_id()
+    safe_errors = jsonable_encoder(exc.errors(), custom_encoder={Exception: str})
     error_payload = {
         "SYS_HEAD": {
             "APP_ID": app_id,
@@ -201,14 +203,14 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
         "SYS_BODY": {
             "BIZ_CODE": "4220",
             "BIZ_MSG": "请求参数校验失败",
-            "errors": exc.errors(),
+            "errors": safe_errors,
         },
         "SYS_ATTACHED": {
             "MEDIA_INFO": "",
         },
         "code": 422,
         "message": "请求参数校验失败",
-        "detail": exc.errors(),
+        "detail": safe_errors,
     }
     return JSONResponse(status_code=422, content=error_payload)
 
