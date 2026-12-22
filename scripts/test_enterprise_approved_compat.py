@@ -15,6 +15,7 @@ from app.models import (
     PermUserRoleWorkspace,
     UcTenant,
     UcTenantEnterpriseExt,
+    UcUserProfile,
 )
 
 engine = create_engine(
@@ -334,7 +335,148 @@ def _run_test_cases():
     assert r_missing_404.status_code == 404, r_missing_404.text
     print("  [PASS] 未同步用户返回 404 校验通过")
 
-    print("\n[SUCCESS] 所有 /api/v1/sync/enterprise-approved 兼容性测试全部通过！")
+    # 用例 7：GET / POST /api/v1/sync/enterprise-info 多键查询企业信息与附件控制
+    print("\n[用例 7] GET / POST /api/v1/sync/enterprise-info 企业信息查询接口...")
+    # 再给 p_trusted_2 补充 companyCode 与大附件便于全方位校验
+    r_cmp = client.post(
+        "/api/v1/sync/enterprise-approved",
+        json={
+            "portalUserId": "p_trusted_2",
+            "companyCode": "CMP_TRUSTED_2",
+            "organizationName": "示例科技有限公司",
+            "unifiedCode": "91320000MA1XXXXX1X",
+            "institutionType": "企业",
+            "isPermanent": "否",
+            "corporationName": "张三",
+            "isAuthorization": "是",
+        },
+    )
+    assert r_cmp.status_code == 200, r_cmp.text
+    tid2 = r_cmp.json()["data"]["tenant_id"]
+    with TestingSessionLocal() as db:
+        prof2 = db.query(UcUserProfile).filter_by(portal_user_id="p_trusted_2", is_deleted=0).first()
+        uid2 = prof2.user_id
+
+    # 7.1 GET 按 tenant_id 查询
+    q_tid = client.get(f"/api/v1/sync/enterprise-info?tenant_id={tid2}")
+    assert q_tid.status_code == 200, q_tid.text
+    qd = q_tid.json()["data"]
+    assert qd["tenant_id"] == tid2
+    assert qd["tenant_type"] == "ENTERPRISE"
+    assert qd["cert_level"] == 2
+    assert qd["cert_status"] == 2
+    assert qd["has_enterprise_ext"] is True
+    assert qd["companyCode"] == "CMP_TRUSTED_2"
+    assert qd["type"] == "法人"
+    assert qd["institutionType"] == "企业"
+    assert qd["organizationName"] == "示例科技有限公司"
+    assert qd["unifiedCode"] == "91320000MA1XXXXX1X"
+    assert qd["registeredAddress"] == "江苏省苏州市某某路 1 号"
+    assert qd["businessAddress"] == "江苏省苏州市某某路 2 号"
+    assert qd["fixedTelephoneOrFax"] == "0512-87654321"
+    assert qd["industry"] == 12
+    assert qd["businessScope"] == "软件开发；人工智能基础软件开发"
+    assert qd["businessTermStart"] == "2021-05-01 00:00:00"
+    assert qd["businessTermEnd"] == "长期"
+    assert qd["isPermanent"] == "否"
+    assert qd["registeredTime"] == "2021-05-01 10:30:00"
+    assert qd["registeredCapital"] == "1000万"
+    assert qd["institutionDescription"] == "机构简介内容"
+    assert qd["corporationName"] == "张三"
+    assert qd["corporationIdType"] == "2"
+    assert qd["corporationIdNumber"] == "E12345678"
+    assert qd["phone"] == "13800009999"
+    assert qd["email"] == "ent@example.com"
+    assert qd["isAuthorization"] == "是"
+    assert qd["businessLicense"] == "license_file_001"
+    assert qd["idPhoto"] == "idphoto_file_001"
+
+    # 7.2 GET 按 portal_user_id / user_id / unified_code / company_code 查询 + include_attachments=false
+    for qs in (
+        "portal_user_id=p_trusted_2",
+        f"user_id={uid2}",
+        "unified_code=91320000MA1XXXXX1X",
+        "company_code=CMP_TRUSTED_2",
+    ):
+        r_g = client.get(f"/api/v1/sync/enterprise-info?{qs}&include_attachments=false")
+        assert r_g.status_code == 200, f"{qs}: {r_g.text}"
+        gd = r_g.json()["data"]
+        assert gd["tenant_id"] == tid2
+        assert gd["businessLicense"] is None
+        assert gd["idPhoto"] is None
+
+    # 7.3 POST 驼峰传参查询 + 大 Base64 返回校验
+    r_p_big = client.post(
+        "/api/v1/sync/enterprise-info",
+        json={"portalUserId": "p_legacy_1"},
+    )
+    assert r_p_big.status_code == 200, r_p_big.text
+    assert r_p_big.json()["data"]["businessLicense"] == big_license
+    assert r_p_big.json()["data"]["idPhoto"] == big_photo
+
+    r_p_noatt = client.post(
+        "/api/v1/sync/enterprise-info",
+        json={"unifiedCode": "91320000MA1XXXXX1X", "includeAttachments": False},
+    )
+    assert r_p_noatt.status_code == 200, r_p_noatt.text
+    assert r_p_noatt.json()["data"]["tenant_id"] == tid2
+    assert r_p_noatt.json()["data"]["businessLicense"] is None
+
+    # 7.4 空参返回 400、不存在返回 404
+    assert client.get("/api/v1/sync/enterprise-info").status_code == 400
+    assert client.post("/api/v1/sync/enterprise-info", json={}).status_code == 400
+    assert client.get("/api/v1/sync/enterprise-info?tenant_id=ten_not_exists").status_code == 404
+    print("  [PASS] GET/POST 多键查询、字段映射、附件开关及 400/404 校验通过")
+
+    # 用例 8：鉴权校验（与门户 /sync/* 完全一致）
+    print("\n[用例 8] /api/v1/sync/enterprise-info 鉴权开关与密钥校验...")
+    orig_secret = settings.PORTAL_SYNC_API_SECRET
+    settings.PORTAL_SYNC_API_SECRET = "test_shared_secret_123"
+    try:
+        # 8.1 开关关闭：不传放行，传错拒绝(401)
+        settings.PORTAL_SYNC_AUTH_ENABLED = False
+        assert client.get(f"/api/v1/sync/enterprise-info?tenant_id={tid2}").status_code == 200
+        assert (
+            client.get(
+                f"/api/v1/sync/enterprise-info?tenant_id={tid2}",
+                headers={"X-Internal-Secret": "wrong_secret"},
+            ).status_code
+            == 401
+        )
+
+        # 8.2 开关开启：缺失/错误 401，X-Internal-Secret 与 Bearer 均放行
+        settings.PORTAL_SYNC_AUTH_ENABLED = True
+        assert client.get(f"/api/v1/sync/enterprise-info?tenant_id={tid2}").status_code == 401
+        assert client.post("/api/v1/sync/enterprise-info", json={"tenantId": tid2}).status_code == 401
+        assert (
+            client.post(
+                "/api/v1/sync/enterprise-info",
+                json={"tenantId": tid2},
+                headers={"X-Internal-Secret": "wrong_secret"},
+            ).status_code
+            == 401
+        )
+        assert (
+            client.get(
+                f"/api/v1/sync/enterprise-info?tenant_id={tid2}",
+                headers={"X-Internal-Secret": "test_shared_secret_123"},
+            ).status_code
+            == 200
+        )
+        assert (
+            client.post(
+                "/api/v1/sync/enterprise-info",
+                json={"tenantId": tid2},
+                headers={"Authorization": "Bearer test_shared_secret_123"},
+            ).status_code
+            == 200
+        )
+    finally:
+        settings.PORTAL_SYNC_API_SECRET = orig_secret
+        settings.PORTAL_SYNC_AUTH_ENABLED = False
+    print("  [PASS] 鉴权校验与门户 /sync/* 接口完全一致")
+
+    print("\n[SUCCESS] 所有 /api/v1/sync/enterprise-approved 与 /enterprise-info 测试全部通过！")
 
 
 if __name__ == "__main__":

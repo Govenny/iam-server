@@ -38,6 +38,8 @@ from app.schemas.portal_sync import (
     QueryUserInfoResp,
     PortalUserPermContextReq,
     PortalUserPermContextResp,
+    EnterpriseInfoQueryReq,
+    EnterpriseInfoResp,
 )
 
 VALID_SUB_SYNC_ROLES = {
@@ -1669,5 +1671,175 @@ def post_user_perm_context(
         req.target_platform,
     )
     return ResponseModel(data=data, api_name="getUserPermContext")
+
+
+def _bool_flag_to_cn(val: Optional[int]) -> Optional[str]:
+    if val is None:
+        return None
+    return "是" if val else "否"
+
+
+def _query_enterprise_info(
+    db: Session,
+    tenant_id: Optional[str] = None,
+    portal_user_id: Optional[str] = None,
+    user_id: Optional[str] = None,
+    unified_code: Optional[str] = None,
+    company_code: Optional[str] = None,
+    include_attachments: bool = True,
+) -> EnterpriseInfoResp:
+    tid = (tenant_id or "").strip()
+    puid = (portal_user_id or "").strip()
+    uid = (user_id or "").strip()
+    ucode = (unified_code or "").strip()
+    ccode = (company_code or "").strip()
+
+    if not any([tid, puid, uid, ucode, ccode]):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="请至少提供 tenant_id、portal_user_id、user_id、unified_code 或 company_code 之一",
+        )
+
+    tenant: Optional[UcTenant] = None
+    ext: Optional[UcTenantEnterpriseExt] = None
+
+    if tid:
+        tenant = db.query(UcTenant).filter_by(tenant_id=tid, is_deleted=0).first()
+    elif puid or uid:
+        profile_q = db.query(UcUserProfile).filter(UcUserProfile.is_deleted == 0)
+        if puid:
+            profile_q = profile_q.filter(UcUserProfile.portal_user_id == puid)
+        else:
+            profile_q = profile_q.filter(UcUserProfile.user_id == uid)
+        profile = profile_q.first()
+        if profile:
+            tenant = db.query(UcTenant).filter_by(tenant_id=profile.tenant_id, is_deleted=0).first()
+    elif ucode:
+        ext = db.query(UcTenantEnterpriseExt).filter_by(unified_code=ucode, is_deleted=0).first()
+        if ext:
+            tenant = db.query(UcTenant).filter_by(tenant_id=ext.tenant_id, is_deleted=0).first()
+        else:
+            tenant = db.query(UcTenant).filter_by(credit_code=ucode, is_deleted=0).first()
+    elif ccode:
+        ext = db.query(UcTenantEnterpriseExt).filter_by(company_code=ccode, is_deleted=0).first()
+        if ext:
+            tenant = db.query(UcTenant).filter_by(tenant_id=ext.tenant_id, is_deleted=0).first()
+        else:
+            tenant = db.query(UcTenant).filter_by(tenant_code=ccode, is_deleted=0).first()
+
+    if not tenant:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="未找到对应的租户或企业信息",
+        )
+
+    if ext is None:
+        ext = db.query(UcTenantEnterpriseExt).filter_by(tenant_id=tenant.tenant_id, is_deleted=0).first()
+
+    # 未显式存入 ext.company_code 时，非自动占位前缀 (code_*) 的 tenant_code 可作为兜底
+    fallback_company_code = (
+        tenant.tenant_code
+        if tenant.tenant_code and not tenant.tenant_code.startswith("code_")
+        else None
+    )
+
+    if ext:
+        return EnterpriseInfoResp(
+            tenant_id=tenant.tenant_id,
+            tenant_type=tenant.tenant_type,
+            cert_level=tenant.cert_level,
+            cert_status=tenant.cert_status,
+            has_enterprise_ext=True,
+            companyCode=ext.company_code or fallback_company_code,
+            type=ext.subject_type,
+            institutionType=ext.institution_type,
+            organizationName=ext.organization_name or tenant.tenant_name,
+            unifiedCode=ext.unified_code or tenant.credit_code,
+            registeredAddress=ext.registered_address,
+            businessAddress=ext.business_address,
+            fixedTelephoneOrFax=ext.fixed_telephone_or_fax,
+            industry=ext.industry,
+            businessScope=ext.business_scope,
+            businessTermStart=ext.business_term_start,
+            businessTermEnd=ext.business_term_end,
+            isPermanent=_bool_flag_to_cn(ext.is_permanent),
+            registeredTime=ext.registered_time,
+            registeredCapital=ext.registered_capital,
+            institutionDescription=ext.institution_description,
+            corporationName=ext.corporation_name or tenant.legal_person_name,
+            corporationIdType=ext.corporation_id_type,
+            corporationIdNumber=ext.corporation_id_number,
+            phone=ext.phone,
+            email=ext.email,
+            isAuthorization=_bool_flag_to_cn(ext.is_authorization),
+            businessLicense=ext.business_license if include_attachments else None,
+            idPhoto=ext.id_photo if include_attachments else None,
+        )
+
+    return EnterpriseInfoResp(
+        tenant_id=tenant.tenant_id,
+        tenant_type=tenant.tenant_type,
+        cert_level=tenant.cert_level,
+        cert_status=tenant.cert_status,
+        has_enterprise_ext=False,
+        companyCode=fallback_company_code,
+        organizationName=tenant.tenant_name,
+        unifiedCode=tenant.credit_code,
+        corporationName=tenant.legal_person_name,
+    )
+
+
+@router.get(
+    "/sync/enterprise-info",
+    response_model=ResponseModel[EnterpriseInfoResp],
+    summary="查询企业实名与可信资质信息 (GET)",
+    dependencies=[Depends(verify_portal_sync_auth)],
+)
+def get_enterprise_info(
+    tenant_id: Optional[str] = Query(None, description="用户中心租户ID"),
+    portal_user_id: Optional[str] = Query(None, description="门户系统用户ID"),
+    user_id: Optional[str] = Query(None, description="用户中心全局用户ID"),
+    unified_code: Optional[str] = Query(None, description="统一社会信用代码"),
+    company_code: Optional[str] = Query(None, description="门户企业编码"),
+    include_attachments: bool = Query(True, description="是否返回营业执照和证件照 Base64 附件"),
+    db: Session = Depends(get_db),
+):
+    """
+    供可信数据流通平台或内部子平台按租户/用户/统一信用代码/企业编码查询完整企业资质信息。
+    鉴权方式与门户 /sync/* 接口完全一致（X-Internal-Secret / Authorization: Bearer）。
+    """
+    data = _query_enterprise_info(
+        db=db,
+        tenant_id=tenant_id,
+        portal_user_id=portal_user_id,
+        user_id=user_id,
+        unified_code=unified_code,
+        company_code=company_code,
+        include_attachments=include_attachments,
+    )
+    return ResponseModel(data=data, api_name="getEnterpriseInfo")
+
+
+@router.post(
+    "/sync/enterprise-info",
+    response_model=ResponseModel[EnterpriseInfoResp],
+    summary="查询企业实名与可信资质信息 (POST)",
+    dependencies=[Depends(verify_portal_sync_auth)],
+)
+def post_enterprise_info(
+    req: EnterpriseInfoQueryReq,
+    db: Session = Depends(get_db),
+):
+    """POST 模式查询企业实名与可信资质信息（支持蛇形及驼峰别名参数）。"""
+    data = _query_enterprise_info(
+        db=db,
+        tenant_id=req.tenant_id,
+        portal_user_id=req.portal_user_id,
+        user_id=req.user_id,
+        unified_code=req.unified_code,
+        company_code=req.company_code,
+        include_attachments=req.include_attachments,
+    )
+    return ResponseModel(data=data, api_name="getEnterpriseInfo")
 
 

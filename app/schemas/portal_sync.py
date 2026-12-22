@@ -389,3 +389,86 @@ class PermTokenVerifyResp(BaseModel):
     allowed_modules: List[str]
     has_platform_access: bool = True
     platform_access_map: Dict[str, bool] = Field(default_factory=dict)
+
+
+_ENTERPRISE_INFO_QUERY_ALIASES: Dict[str, tuple[str, ...]] = {
+    "tenant_id": ("tenant_id", "tenantId"),
+    "portal_user_id": ("portal_user_id", "portalUserId", "userId"),
+    "user_id": ("user_id",),
+    "unified_code": ("unified_code", "unifiedCode", "unifiedCreditCode", "credit_code"),
+    "company_code": ("company_code", "companyCode", "company_id", "companyId"),
+    "include_attachments": ("include_attachments", "includeAttachments"),
+}
+
+
+class EnterpriseInfoQueryReq(BaseModel):
+    """可信数据流通平台/子平台查询企业实名与资质信息请求参数"""
+    model_config = ConfigDict(extra="ignore")
+
+    tenant_id: Optional[str] = Field(None, description="用户中心租户ID (tenantId)")
+    portal_user_id: Optional[str] = Field(None, description="门户系统用户ID (portalUserId/userId)")
+    user_id: Optional[str] = Field(None, description="用户中心全局用户ID (user_id)")
+    unified_code: Optional[str] = Field(None, description="统一社会信用代码 (unifiedCode/credit_code)")
+    company_code: Optional[str] = Field(None, description="门户企业编码 (companyCode/companyId)")
+    include_attachments: bool = Field(True, description="是否返回营业执照与证件照 Base64 附件 (includeAttachments)")
+
+    @model_validator(mode="before")
+    @classmethod
+    def normalize_aliases(cls, data: Any) -> Any:
+        if not isinstance(data, dict):
+            return data
+        normalized: Dict[str, Any] = {}
+        for target_field, aliases in _ENTERPRISE_INFO_QUERY_ALIASES.items():
+            val = _pick_alias(data, aliases)
+            if val is not None:
+                normalized[target_field] = val
+        return normalized
+
+    @field_validator("tenant_id", "portal_user_id", "user_id", "unified_code", "company_code", mode="before")
+    @classmethod
+    def coerce_opt_str(cls, v: Any) -> Optional[str]:
+        if v is None:
+            return None
+        if isinstance(v, (bool, dict, list)):
+            raise ValueError("查询参数类型错误")
+        s = str(v).strip()
+        return s if s != "" else None
+
+    @field_validator("include_attachments", mode="before")
+    @classmethod
+    def parse_include_attachments(cls, v: Any) -> bool:
+        parsed = _parse_bool_flag(v, allow_long_term=False)
+        return True if parsed is None else parsed
+
+
+class EnterpriseInfoResp(BaseModel):
+    """企业实名与可信流通资质查询出参（含租户基础状态与可信驼峰资质字段）"""
+    tenant_id: str
+    tenant_type: str
+    cert_level: int
+    cert_status: int
+    has_enterprise_ext: bool = False
+    companyCode: Optional[str] = None
+    type: Optional[str] = None
+    institutionType: Optional[str] = None
+    organizationName: Optional[str] = None
+    unifiedCode: Optional[str] = None
+    registeredAddress: Optional[str] = None
+    businessAddress: Optional[str] = None
+    fixedTelephoneOrFax: Optional[str] = None
+    industry: Optional[int] = None
+    businessScope: Optional[str] = None
+    businessTermStart: Optional[str] = None
+    businessTermEnd: Optional[str] = None
+    isPermanent: Optional[str] = None
+    registeredTime: Optional[str] = None
+    registeredCapital: Optional[str] = None
+    institutionDescription: Optional[str] = None
+    corporationName: Optional[str] = None
+    corporationIdType: Optional[str] = None
+    corporationIdNumber: Optional[str] = None
+    phone: Optional[str] = None
+    email: Optional[str] = None
+    isAuthorization: Optional[str] = None
+    businessLicense: Optional[str] = None
+    idPhoto: Optional[str] = None
